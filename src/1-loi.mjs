@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 const DIR = '.123456';
 const SELF = fileURLToPath(import.meta.url);
 const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
@@ -26,6 +26,25 @@ const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const readText = (p, max = 2_000_000) => { try { const st = fs.statSync(p); if (!st.isFile() || st.size > max) return null; const b = fs.readFileSync(p); if (b.includes(0)) return null; return b.toString('utf8'); } catch { return null; } };
 const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
+// JSON có chú thích và dấu phẩy thừa (tsconfig.json, jsconfig.json, .vscode/*): bỏ chú thích ngoài chuỗi rồi parse.
+// Mã sinh tự động, cấu hình, test, story, bộ UI chép sẵn (shadcn), icon: trùng lặp hay tắt kiểm tra ở đó là bình thường.
+export const GENERATED = /\.gen\.|(^|\/)(__generated__|generated|gen)\/|(^|\/)(supabase\/)?types?\/(supabase|database)|database\.types\.|supabase\.ts$|routeTree\.gen|(^|\/)client\/(core|schemas|sdk|types)|\.min\.js$|\.d\.ts$/i;
+export const isConfigFile = (rel) => /(^|\/)\.[\w-]+rc(\.[cm]?[jt]s|\.json)?$|(^|\/)[\w.-]+\.config\.[cm]?[jt]s$/i.test(rel);
+export const noDupZone = (rel) => GENERATED.test(rel) || isConfigFile(rel) || /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e|cypress|fixtures?)\/|\.(stories|story)\.|(^|\/)components\/ui\/|(^|\/)icons?\/|Icons?\.[jt]sx$/i.test(rel);
+export function readJsonc(p, d = null) {
+  let t; try { t = fs.readFileSync(p, 'utf8'); } catch { return d; }
+  try { return JSON.parse(t); } catch { /* thử dạng JSONC */ }
+  let out = '', i = 0, inStr = false;
+  while (i < t.length) {
+    const c = t[i], n = t[i + 1];
+    if (inStr) { out += c; if (c === '\\') { out += n ?? ''; i += 2; continue; } if (c === '"') inStr = false; i++; continue; }
+    if (c === '"') { inStr = true; out += c; i++; continue; }
+    if (c === '/' && n === '/') { while (i < t.length && t[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { i += 2; while (i < t.length && !(t[i] === '*' && t[i + 1] === '/')) i++; i += 2; continue; }
+    out += c; i++;
+  }
+  try { return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')); } catch { return d; }
+}
 const writeJson = (p, o) => { fs.mkdirSync(path.dirname(p), { recursive: true }); const t = p + '.' + process.pid + '.tmp'; fs.writeFileSync(t, JSON.stringify(o, null, 2) + '\n'); fs.renameSync(t, p); };
 const sha = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 export const posix = (p) => p.split(path.sep).join('/');

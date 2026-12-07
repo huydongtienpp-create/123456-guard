@@ -4,7 +4,7 @@
 const WIN = 5;
 function normLine(l) {
   let t = l.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '').trim();
-  if (!t || t.length < 8 || /^(import|export\s+\{|export\s+\*|[{}()[\];,]+|<\/?[A-Za-z.]*>?|\*|#)/.test(t)) return '';
+  if (!t || t.length < 8 || /^(import|export\s+\{|export\s+\*|module\.exports\s*=\s*\{|[{}()[\];,]+|<\/?[A-Za-z.]*>?|\*|#)/.test(t) || /^[\w$.]+,?$/.test(t)) return '';
   t = t.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, 'S').replace(/\b\d+(\.\d+)?\b/g, 'N').replace(/\s+/g, ' ');
   return t;
 }
@@ -15,7 +15,9 @@ export function windows(src) {
   const out = [];
   for (let i = 0; i + WIN <= sig.length; i++) {
     const chunk = sig.slice(i, i + WIN);
-    out.push({ h: fnv(chunk.map((x) => x.n).join('\n')), from: chunk[0].no, to: chunk[WIN - 1].no });
+    // Bảng dữ liệu, danh sách case/khai báo lặp một khuôn: sau khi thay chuỗi/số thì gần như giống hệt nhau, không phải chép mã.
+    if (new Set(chunk.map((x) => x.n)).size < 3) continue;
+    out.push({ h: fnv(chunk.map((x) => x.n).join('\n')), from: chunk[0].no, to: chunk[WIN - 1].no, lines: chunk.map((x) => x.no) });
   }
   return out;
 }
@@ -40,23 +42,29 @@ export function loadIndex(root, { refresh = true } = {}) {
 }
 // Đoạn mới thêm ở rel trùng với đoạn đã có ở tệp khác (hoặc chỗ khác cùng tệp).
 export function findDuplicates(root, rel, cur, added, idx) {
+  if (noDupZone(rel)) return [];
   const addedNos = new Set(added.map((l) => l.no));
   const mine = windows(cur).filter((w) => { let k = 0; for (let n = w.from; n <= w.to; n++) if (addedNos.has(n)) k++; return k >= 3; });
   if (!mine.length) return [];
   const where = new Map();
-  for (const [file, e] of Object.entries(idx.files)) for (const s of e.w) {
+  for (const [file, e] of Object.entries(idx.files)) if (!noDupZone(file)) for (const s of e.w) {
     const [h, line] = s.split(':');
     if (!where.has(h)) where.set(h, []);
     where.get(h).push({ file, line: Number(line) });
   }
   const hits = [];
   for (const w of mine) {
-    const other = (where.get(w.h) || []).find((o) => o.file !== rel || Math.abs(o.line - w.from) > WIN);
+    // Cùng tệp: chỉ tính khi hai đoạn không chồng lên nhau và không nằm trong chính vùng vừa thêm (khuôn lặp liền nhau).
+    const other = (where.get(w.h) || []).find((o) => o.file !== rel || ((o.line > w.to || o.line < w.from - (w.to - w.from)) && !addedNos.has(o.line)));
     if (other) hits.push({ from: w.from, to: w.to, other });
   }
-  if (!hits.length) return [];
-  const h = hits[0];
-  const span = `${hits[0].from}–${hits[hits.length - 1].to}`;
+  // Gom các cửa sổ liền nhau thành đoạn; lấy đoạn dài nhất. Một cửa sổ 5 dòng khớp có thể là trùng hợp:
+  // cần ít nhất 2 cửa sổ liền nhau (≥ 6 dòng có nghĩa) mới báo.
+  let best = [], run = [];
+  for (const x of hits) { if (run.length && x.from > run[run.length - 1].to) run = []; run.push(x); if (run.length > best.length) best = run.slice(); }
+  if (best.length < 2) return [];
+  const h = best[0];
+  const span = `${best[0].from}–${best[best.length - 1].to}`;
   return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: `Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.` }];
 }
 

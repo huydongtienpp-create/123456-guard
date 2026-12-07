@@ -1,0 +1,14 @@
+{
+  "name": "guard-123456",
+  "description": "123456 Guard: supervision hooks for AI coding agents",
+  "owner": { "name": "Louis", "email": "huy.dongtienpp@gmail.com" },
+  "plugins": [
+    {
+      "name": "123456-guard",
+      "source": "./",
+      "description": "Blocks destructive commands, reviews every edit, refuses 'done' until tests pass.",
+      "category": "security",
+      "tags": ["hooks", "security", "code-quality"]
+    }
+  ]
+}

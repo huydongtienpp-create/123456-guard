@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 const DIR = '.123456';
 const SELF = fileURLToPath(import.meta.url);
 const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
@@ -26,6 +26,25 @@ const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const readText = (p, max = 2_000_000) => { try { const st = fs.statSync(p); if (!st.isFile() || st.size > max) return null; const b = fs.readFileSync(p); if (b.includes(0)) return null; return b.toString('utf8'); } catch { return null; } };
 const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
+// JSON có chú thích và dấu phẩy thừa (tsconfig.json, jsconfig.json, .vscode/*): bỏ chú thích ngoài chuỗi rồi parse.
+// Mã sinh tự động, cấu hình, test, story, bộ UI chép sẵn (shadcn), icon: trùng lặp hay tắt kiểm tra ở đó là bình thường.
+export const GENERATED = /\.gen\.|(^|\/)(__generated__|generated|gen)\/|(^|\/)(supabase\/)?types?\/(supabase|database)|database\.types\.|supabase\.ts$|routeTree\.gen|(^|\/)client\/(core|schemas|sdk|types)|\.min\.js$|\.d\.ts$/i;
+export const isConfigFile = (rel) => /(^|\/)\.[\w-]+rc(\.[cm]?[jt]s|\.json)?$|(^|\/)[\w.-]+\.config\.[cm]?[jt]s$/i.test(rel);
+export const noDupZone = (rel) => GENERATED.test(rel) || isConfigFile(rel) || /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e|cypress|fixtures?)\/|\.(stories|story)\.|(^|\/)components\/ui\/|(^|\/)icons?\/|Icons?\.[jt]sx$/i.test(rel);
+export function readJsonc(p, d = null) {
+  let t; try { t = fs.readFileSync(p, 'utf8'); } catch { return d; }
+  try { return JSON.parse(t); } catch { /* thử dạng JSONC */ }
+  let out = '', i = 0, inStr = false;
+  while (i < t.length) {
+    const c = t[i], n = t[i + 1];
+    if (inStr) { out += c; if (c === '\\') { out += n ?? ''; i += 2; continue; } if (c === '"') inStr = false; i++; continue; }
+    if (c === '"') { inStr = true; out += c; i++; continue; }
+    if (c === '/' && n === '/') { while (i < t.length && t[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { i += 2; while (i < t.length && !(t[i] === '*' && t[i + 1] === '/')) i++; i += 2; continue; }
+    out += c; i++;
+  }
+  try { return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')); } catch { return d; }
+}
 const writeJson = (p, o) => { fs.mkdirSync(path.dirname(p), { recursive: true }); const t = p + '.' + process.pid + '.tmp'; fs.writeFileSync(t, JSON.stringify(o, null, 2) + '\n'); fs.renameSync(t, p); };
 const sha = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 export const posix = (p) => p.split(path.sep).join('/');
@@ -346,7 +365,11 @@ const isClientFile = (rel, cur) => /^\s*['"]use client['"]/m.test(cur)
 const isEnvFile = (rel) => /(^|\/)\.env/.test(rel);
 
 function jwtRole(token) {
-  try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).role || ''; } catch { return ''; }
+  try {
+    const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    // Khóa mặc định của Supabase chạy trên máy (supabase start) là công khai, không phải khóa thật.
+    return p.iss === 'supabase-demo' ? 'demo' : p.role || '';
+  } catch { return ''; }
 }
 // Mẫu khóa: định dạng công khai của nhà cung cấp (OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, khóa riêng PEM).
 const SECRET_PATTERNS = [
@@ -412,13 +435,18 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   }
   // 3) RLS / policy mở. Nguồn: tài liệu Supabase RLS; CVE-2025-48757 (170 app Lovable lộ dữ liệu vì thiếu RLS).
   if (isSql(rel)) {
+    // Câu lệnh chứa dòng: từ "create policy" gần nhất phía trên tới dấu chấm phẩy.
+    const curLines = cur.split('\n');
+    const stmtAt = (no) => { let a = no - 1; while (a > 0 && a > no - 12 && !/create\s+policy/i.test(curLines[a])) a--; let b = no - 1; while (b < curLines.length - 1 && b < no + 12 && !/;/.test(curLines[b])) b++; return curLines.slice(Math.max(0, a), b + 1).join(' '); };
+    const supabase = Object.keys(info?.deps || {}).some((d) => /^@supabase\//.test(d) || d === 'supabase') || /(^|\/)supabase\//i.test(rel) || exists(path.join(root || '.', 'supabase'));
     for (const l of lines) {
       if (/disable\s+row\s+level\s+security/i.test(l.text)) add('tat-rls', 'chan', l.no, `Dòng ${l.no} tắt RLS: bảng sẽ mở cho mọi người có anon key. Giữ RLS, thêm policy đúng thao tác theo auth.uid().`);
-      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text)) add('policy-mo', 'canh_bao', l.no, `Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`);
+      // Policy chỉ cho ĐỌC công khai (for select using (true)) là cách làm đúng cho dữ liệu công khai như bảng giá, sản phẩm.
+      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text) && !/\bfor\s+select\b/i.test(stmtAt(l.no))) add('policy-mo', 'canh_bao', l.no, `Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`);
       if (/grant\s+all\s+on\b[^;]*\bto\s+(anon|public)\b/i.test(l.text)) add('grant-anon', 'canh_bao', l.no, `Dòng ${l.no}: cấp mọi quyền cho anon/public.`);
     }
     const created = [...cur.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?(\w+)"?/gi)].map((m) => m[1]);
-    for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
+    if (supabase) for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
       add('bang-chua-rls', 'canh_bao', 0, `Bảng ${t} mới tạo chưa bật RLS. Thêm: alter table ${t} enable row level security; và policy theo auth.uid().`);
   }
   // 4) Gỡ lớp bảo vệ có sẵn (kiểm chữ ký, kiểm đăng nhập, RLS).
@@ -451,10 +479,11 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
       const changed = asserts(base).filter((x) => !now.has(x)).length;
       if (changed && bA - cA < 2) add('sua-mong-doi', 'canh_bao', 0, `${rel}: đổi ${changed} dòng kiểm tra (giá trị mong đợi) trong test. Nếu test đúng yêu cầu thì sửa mã cho test qua; chỉ sửa test khi chính test sai, và nói rõ lý do với người dùng.`);
     }
-  } else {
+  } else if (!GENERATED.test(rel) && !isConfigFile(rel)) {
     const ign = lines.filter((l) => /@ts-(ignore|nocheck)|eslint-disable(?!-next-line\s+no-console)/.test(l.text)).length;
     const anyN = lines.filter((l) => /(:\s*any\b|\bas\s+any\b)/.test(l.text)).length;
-    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, `${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.`);
+    const tsIgn = lines.filter((l) => /@ts-(ignore|nocheck)/.test(l.text)).length;
+    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, tsIgn ? `${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.` : `${rel}: thêm ${ign} chỗ eslint-disable. Sửa đúng điều lint báo thay vì tắt luật (nếu buộc phải tắt, ghi lý do ngay cạnh).`);
     if (anyN >= 3) add('any', 'nhac', 0, `${rel}: thêm ${anyN} chỗ kiểu any. Khai kiểu thật để TypeScript bắt lỗi giúp.`);
     for (const l of lines) if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l.text)) { add('catch-rong', 'nhac', l.no, `Dòng ${l.no}: catch rỗng nuốt lỗi. Ít nhất ghi log hoặc báo người dùng.`); break; }
     if (base && CODE_EXT.test(rel)) {
@@ -467,7 +496,7 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   }
   // 7) Tệp phình to.
   const n = cur.split('\n').length;
-  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, `${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`);
+  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && !GENERATED.test(rel) && !isTest(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, `${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`);
   // 8) Tệp mới trùng tên tệp có sẵn (Button2.tsx, button-copy.tsx…).
   if (!base && CODE_EXT.test(rel)) {
     const m = path.basename(rel).match(/^(.+?)([-_ ]?(copy|new|moi|v?\d+|old|backup|2))\.[^.]+$/i);
@@ -1004,7 +1033,7 @@ async function deploymentCommand(args) {
 const WIN = 5;
 function normLine(l) {
   let t = l.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '').trim();
-  if (!t || t.length < 8 || /^(import|export\s+\{|export\s+\*|[{}()[\];,]+|<\/?[A-Za-z.]*>?|\*|#)/.test(t)) return '';
+  if (!t || t.length < 8 || /^(import|export\s+\{|export\s+\*|module\.exports\s*=\s*\{|[{}()[\];,]+|<\/?[A-Za-z.]*>?|\*|#)/.test(t) || /^[\w$.]+,?$/.test(t)) return '';
   t = t.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, 'S').replace(/\b\d+(\.\d+)?\b/g, 'N').replace(/\s+/g, ' ');
   return t;
 }
@@ -1015,7 +1044,9 @@ export function windows(src) {
   const out = [];
   for (let i = 0; i + WIN <= sig.length; i++) {
     const chunk = sig.slice(i, i + WIN);
-    out.push({ h: fnv(chunk.map((x) => x.n).join('\n')), from: chunk[0].no, to: chunk[WIN - 1].no });
+    // Bảng dữ liệu, danh sách case/khai báo lặp một khuôn: sau khi thay chuỗi/số thì gần như giống hệt nhau, không phải chép mã.
+    if (new Set(chunk.map((x) => x.n)).size < 3) continue;
+    out.push({ h: fnv(chunk.map((x) => x.n).join('\n')), from: chunk[0].no, to: chunk[WIN - 1].no, lines: chunk.map((x) => x.no) });
   }
   return out;
 }
@@ -1040,23 +1071,29 @@ export function loadIndex(root, { refresh = true } = {}) {
 }
 // Đoạn mới thêm ở rel trùng với đoạn đã có ở tệp khác (hoặc chỗ khác cùng tệp).
 export function findDuplicates(root, rel, cur, added, idx) {
+  if (noDupZone(rel)) return [];
   const addedNos = new Set(added.map((l) => l.no));
   const mine = windows(cur).filter((w) => { let k = 0; for (let n = w.from; n <= w.to; n++) if (addedNos.has(n)) k++; return k >= 3; });
   if (!mine.length) return [];
   const where = new Map();
-  for (const [file, e] of Object.entries(idx.files)) for (const s of e.w) {
+  for (const [file, e] of Object.entries(idx.files)) if (!noDupZone(file)) for (const s of e.w) {
     const [h, line] = s.split(':');
     if (!where.has(h)) where.set(h, []);
     where.get(h).push({ file, line: Number(line) });
   }
   const hits = [];
   for (const w of mine) {
-    const other = (where.get(w.h) || []).find((o) => o.file !== rel || Math.abs(o.line - w.from) > WIN);
+    // Cùng tệp: chỉ tính khi hai đoạn không chồng lên nhau và không nằm trong chính vùng vừa thêm (khuôn lặp liền nhau).
+    const other = (where.get(w.h) || []).find((o) => o.file !== rel || ((o.line > w.to || o.line < w.from - (w.to - w.from)) && !addedNos.has(o.line)));
     if (other) hits.push({ from: w.from, to: w.to, other });
   }
-  if (!hits.length) return [];
-  const h = hits[0];
-  const span = `${hits[0].from}–${hits[hits.length - 1].to}`;
+  // Gom các cửa sổ liền nhau thành đoạn; lấy đoạn dài nhất. Một cửa sổ 5 dòng khớp có thể là trùng hợp:
+  // cần ít nhất 2 cửa sổ liền nhau (≥ 6 dòng có nghĩa) mới báo.
+  let best = [], run = [];
+  for (const x of hits) { if (run.length && x.from > run[run.length - 1].to) run = []; run.push(x); if (run.length > best.length) best = run.slice(); }
+  if (best.length < 2) return [];
+  const h = best[0];
+  const span = `${best[0].from}–${best[best.length - 1].to}`;
   return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: `Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.` }];
 }
 
@@ -1486,6 +1523,13 @@ export async function hookMain(tool, event, raw, opts = {}) {
   try { inp = raw ? JSON.parse(raw) : {}; } catch { inp = {}; }
   const n = normalize(tool, event, inp);
   const root = findRoot(opts.root || n.cwd || process.cwd());
+  // Chạy từ plugin Claude Code: chỉ làm việc trong thư mục dự án (có git/package.json/.123456), và nhường cho bản cài
+  // trong dự án nếu có, để không chạy hai lần.
+  if (opts.plugin) {
+    const isProject = [DIR, '.git', 'package.json'].some((x) => exists(path.join(root, x)));
+    const local = readText(path.join(root, '.claude', 'settings.json')) || '';
+    if (!isProject || /\.123456[\\/](guard|giam-sat)\.mjs/.test(local)) return respond(tool, n, {});
+  }
   let r = {};
   try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: '123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.' } : {}; }
   return respond(tool, n, r);
@@ -1661,17 +1705,40 @@ export function ciReview(root) {
 }
 
 // ======================= KHÁM SỨC KHỎE =======================
-const ENTRY = /(^|\/)(page|layout|route|loading|error|not-found|template|default|middleware|instrumentation|global-error)\.[jt]sx?$|(^|\/)pages\/|(^|\/)(src\/)?(main|index|App|app|server)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$|\.d\.ts$|(^|\/)(scripts|public|supabase\/functions|api)\//;
+// Tệp được framework tự nạp (không ai import): Next.js app router và metadata route, Remix/React Router, TanStack Router, cấu hình.
+const ENTRY = /(^|\/)(page|layout|route|loading|error|not-found|template|default|middleware|instrumentation|global-error|robots|sitemap|manifest|opengraph-image|twitter-image|icon|apple-icon)\.[jt]sx?$|(^|\/)(entry\.(client|server)|root)\.[jt]sx?$|(^|\/)(app\/)?routes\/|(^|\/)\.[\w-]*rc\.[cm]?js$|\.(stories|story)\.[jt]sx?$|(^|\/)components\/ui\/|(^|\/)pages\/|(^|\/)(src\/)?(main|index|App|app|server)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$|\.d\.ts$|(^|\/)(scripts|public|supabase\/functions|api)\//;
 const IMPLICIT_DEP = /^(@types\/|typescript$|eslint|@eslint\/|prettier|tailwindcss$|@tailwindcss\/|postcss|autoprefixer$|next$|react-dom$|vite$|@vitejs\/|sass$|husky$|lint-staged$|ts-node$|tsx$|nodemon$|concurrently$|cross-env$|rimraf$|@next\/|vitest$|jest$|@testing-library\/|jsdom$|supabase$|prisma$|drizzle-kit$|wrangler$|vercel$|dotenv-cli$|@playwright\/test$|playwright$|cypress$|tsup$|esbuild$|turbo$|@biomejs\/)/;
-function tsAliases(root) {
-  const ts = readJson(path.join(root, 'tsconfig.json'), null) || readJson(path.join(root, 'jsconfig.json'), null);
-  const base = ts?.compilerOptions?.baseUrl || '.';
-  return Object.entries(ts?.compilerOptions?.paths || {}).map(([k, v]) => [k.replace(/\*$/, ''), path.join(base, String(v[0] || '').replace(/\*$/, ''))]);
+// Bí danh import (@/…, ~/…) theo tsconfig/jsconfig GẦN NHẤT của từng tệp (dự án nhiều thư mục như frontend/, apps/web/).
+// tsconfig thường có chú thích (JSONC) và "extends": đọc cả hai.
+const aliasCache = new Map();
+function aliasesAt(root, dirRel) {
+  if (aliasCache.has(root + '|' + dirRel)) return aliasCache.get(root + '|' + dirRel);
+  let out = null;
+  for (const name of ['tsconfig.json', 'jsconfig.json', 'tsconfig.app.json']) {
+    const file = path.join(root, dirRel, name);
+    let ts = readJsonc(file, null);
+    if (!ts) continue;
+    for (let i = 0; i < 3 && ts && !ts.compilerOptions?.paths && typeof ts.extends === 'string' && ts.extends.startsWith('.'); i++) {
+      const up = readJsonc(path.join(path.dirname(file), ts.extends.endsWith('.json') ? ts.extends : ts.extends + '.json'), null);
+      if (!up) break; ts = { ...up, ...ts, compilerOptions: { ...(up.compilerOptions || {}), ...(ts.compilerOptions || {}) } };
+    }
+    if (!ts?.compilerOptions?.paths && name === 'tsconfig.json') {
+      const refs = (ts?.references || []).map((r) => readJsonc(path.join(root, dirRel, r.path?.endsWith('.json') ? r.path : (r.path || '') + '/tsconfig.json'), null)).filter(Boolean);
+      const withPaths = refs.find((r) => r.compilerOptions?.paths); if (withPaths) ts = withPaths;
+    }
+    const base = path.join(dirRel, ts?.compilerOptions?.baseUrl || '.');
+    out = Object.entries(ts?.compilerOptions?.paths || {}).map(([k, v]) => [k.replace(/\*$/, ''), path.join(base, String(v[0] || '').replace(/\*$/, ''))]);
+    if (out.length) break;
+  }
+  if (!out?.length) out = dirRel && dirRel !== '.' ? aliasesAt(root, path.dirname(dirRel) === dirRel ? '.' : path.dirname(dirRel)) : [];
+  aliasCache.set(root + '|' + dirRel, out);
+  return out;
 }
+const tsAliases = (root) => ({ root, at: (from) => aliasesAt(root, path.dirname(from)) });
 function resolveImport(root, from, spec, aliases) {
   let p = null;
   if (spec.startsWith('.')) p = path.join(path.dirname(from), spec);
-  else for (const [k, v] of aliases) if (k && spec.startsWith(k)) { p = path.join(v, spec.slice(k.length)); break; }
+  else for (const [k, v] of (aliases?.at ? aliases.at(from) : aliases || [])) if (k && spec.startsWith(k)) { p = path.join(v, spec.slice(k.length)); break; }
   if (!p) return null;
   for (const e of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '/index.ts', '/index.tsx', '/index.js', '/index.jsx']) {
     const cand = posix(path.normalize(p + e));
@@ -1713,11 +1780,16 @@ export async function healthCheck(root, { network = false } = {}) {
   big.sort((a, b) => b.dong - a.dong);
   // Trùng lặp
   const where = new Map(); let sigLines = 0; const dupLines = new Set();
-  for (const f of code) for (const w of windows(texts.get(f) || '')) { if (!where.has(w.h)) where.set(w.h, []); where.get(w.h).push({ f, w }); }
+  // Không tính mã sinh tự động (kiểu Supabase, client OpenAPI, *.gen.*), test, story: trùng lặp ở đó là bình thường.
+  const dupCode = code.filter((f) => !noDupZone(f));
+  for (const f of dupCode) for (const w of windows(texts.get(f) || '')) { if (!where.has(w.h)) where.set(w.h, []); where.get(w.h).push({ f, w }); }
   const pairs = new Map();
-  for (const arr of where.values()) if (arr.length > 1) for (const { f, w } of arr) for (let n = w.from; n <= w.to; n++) dupLines.add(f + ':' + n);
+  // Bỏ "trùng" do cửa sổ chồng lên nhau trong cùng một tệp (danh sách lặp kiểu case/mảng liền nhau).
+  const realDup = (arr) => arr.some((a, i) => arr.some((b, j) => j > i && (a.f !== b.f || b.w.from > a.w.to || a.w.from > b.w.to)));
+  for (const [h, arr] of where) if (arr.length > 1 && !realDup(arr)) where.delete(h);
+  for (const arr of where.values()) if (arr.length > 1) for (const { f, w } of arr) for (const n of w.lines) dupLines.add(f + ':' + n);
   for (const arr of where.values()) if (arr.length > 1) { const k = [arr[0].f + ':' + arr[0].w.from, arr[1].f + ':' + arr[1].w.from].join(' ↔ '); const key = arr[0].f + '|' + arr[1].f; if (!pairs.has(key)) pairs.set(key, k); }
-  for (const f of code) sigLines += (texts.get(f) || '').split('\n').filter((l) => normLine(l)).length;
+  for (const f of dupCode) sigLines += (texts.get(f) || '').split('\n').filter((l) => normLine(l)).length;
   const dupPct = sigLines ? Math.round((dupLines.size / sigLines) * 1000) / 10 : 0;
   // Tệp và gói không dùng
   const aliases = tsAliases(root);
@@ -1730,7 +1802,9 @@ export async function healthCheck(root, { network = false } = {}) {
   }
   const pkgStrings = JSON.stringify(info.pkg.scripts || {}) + JSON.stringify(info.pkg.main || '') + JSON.stringify(info.pkg.bin || '');
   const unusedFiles = code.filter((f) => !used.has(f) && !ENTRY.test(f) && !isTest(f) && !pkgStrings.includes(path.basename(f)));
-  const configText = files.filter((f) => /config|\.eslintrc|babel/.test(f)).map((f) => texts.get(f) || '').join('\n') + pkgStrings;
+  // Gói chỉ được nạp trong CSS (@import "tw-animate-css", @plugin) hay tệp cấu hình cũng là đang dùng.
+  const styleText = files.filter((f) => /\.(css|scss|sass|less|pcss)$/.test(f) && !f.includes('node_modules')).slice(0, 200).map((f) => readText(path.join(root, f), 300_000) || '').join('\n');
+  const configText = files.filter((f) => /config|\.eslintrc|babel/.test(f)).map((f) => texts.get(f) || readText(path.join(root, f), 300_000) || '').join('\n') + styleText + pkgStrings;
   const unusedDeps = Object.keys(info.pkg.dependencies || {}).filter((d) => !IMPLICIT_DEP.test(d) && ![...usedSpecs].some((s) => s === d || s.startsWith(d + '/')) && !configText.includes(d));
   // Test và luồng chính
   const tests = files.filter(isTest);
@@ -1755,7 +1829,7 @@ export async function healthCheck(root, { network = false } = {}) {
   let score = 100;
   const crit = sec.filter((x) => x.sev === 'chan').length;
   score -= Math.min(50, crit * 25) + Math.min(20, sec.length - crit) * 2;
-  score -= Math.min(20, Math.max(0, dupPct - 5) * 2);
+  score -= Math.min(15, Math.max(0, dupPct - 10) * 1.5);
   score -= Math.min(10, big.length * 2);
   if (!tests.length && code.length > 5) score -= 15;
   score -= flows.filter((x) => !x.co_test).length * 5;
@@ -1800,12 +1874,26 @@ export async function prelaunch(root) {
     h.so_lieu.lo_hong ? h.chi_tiet.lo_hong.slice(0, 5).map((x) => `${x.file}: ${x.msg}`).join(' | ') : 'Không thấy khóa lộ, service_role ở trình duyệt, RLS bị tắt.');
   const gi = readText(path.join(root, '.gitignore')) || '';
   const envTracked = (git(root, ['ls-files']) || '').split('\n').filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !/\.(example|sample|template)$/.test(f));
-  add('bao_mat', '.env không bị đưa lên git', envTracked.length ? 'loi' : /(^|\n)\s*\.env/.test(gi) ? 'dat' : 'canh_bao',
-    envTracked.length ? `Đang theo dõi: ${envTracked.join(', ')}. Xóa khỏi git (git rm --cached), thêm vào .gitignore và ĐỔI mọi khóa trong đó.` : 'Thêm .env* vào .gitignore (giữ .env.example).');
+  // .env trong git chỉ chứa giá trị mẫu (changethis, rỗng, localhost) hoặc biến công khai (NEXT_PUBLIC_, VITE_…): cảnh báo, không phải lỗi chặn.
+  const PLACEHOLDER = /^(|changethis|change_?me|changeme|your[_-].*|xxx+|example.*|test|dev|secret|password|admin|true|false|\d{1,6}|localhost.*|https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)\S*|.*@example\.com|\$\{[^}]+\}.*)$/i;
+  const PUBLIC_VAR = /^(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC)_/;
+  const realSecret = envTracked.filter((f) => (readText(path.join(root, f)) || '').split('\n').some((l) => {
+    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)$/i.exec(l); if (!m) return false;
+    const v = m[2].replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (PUBLIC_VAR.test(m[1]) || PLACEHOLDER.test(v) || /^(postgres(ql)?|mysql|mongodb(\+srv)?|redis):\/\/[^@]*@(localhost|127\.0\.0\.1|db|postgres|mysql|redis)\b/i.test(v)) return false;
+    // Chỉ coi là khóa thật khi tên biến mang nghĩa bí mật hoặc giá trị trông như khóa (tên dự án, môi trường, email liên hệ thì không).
+    const secretName = /(SECRET|KEY|TOKEN|PASSW|PWD|PRIVATE|CREDENTIAL|AUTH|SALT|SIGNING|DATABASE_URL|DB_URL|_DSN|CONNECTION|_URI)/i.test(m[1]);
+    const secretValue = /^(sk|rk|pk)_(live|test)_|^(ghp|gho|github_pat|xox[abp]|AKIA|AIza|eyJ)|^-----BEGIN/.test(v) || (v.length >= 24 && /[a-z]/.test(v) && /[A-Z0-9]/.test(v) && !/\s/.test(v) && !/^https?:\/\//.test(v));
+    return secretName || secretValue;
+  }));
+  add('bao_mat', '.env không bị đưa lên git', realSecret.length ? 'loi' : envTracked.length ? 'canh_bao' : /(^|\n)\s*\.env/.test(gi) ? 'dat' : 'canh_bao',
+    realSecret.length ? `Đang theo dõi: ${realSecret.join(', ')}. Xóa khỏi git (git rm --cached), thêm vào .gitignore và ĐỔI mọi khóa trong đó.`
+      : envTracked.length ? `${envTracked.join(', ')} đang trong git nhưng chỉ có giá trị mẫu hoặc biến công khai. Đổi tên thành .env.example để không ai lỡ ghi khóa thật vào đó.` : 'Thêm .env* vào .gitignore (giữ .env.example).');
   const sqlNoRls = h.chi_tiet.lo_hong.filter((x) => x.id === 'bang-chua-rls' || x.id === 'tat-rls');
   if (has(/supabase/i)) add('bao_mat', 'Mọi bảng Supabase đã bật RLS và có policy', sqlNoRls.length ? 'loi' : 'tu_xac_nhan',
     sqlNoRls.length ? sqlNoRls.map((x) => x.msg).join(' | ') : 'Mở Supabase > Table Editor: cột RLS phải bật ở mọi bảng có dữ liệu riêng. Chạy kham_link với URL app để thử đọc bảng bằng anon key.');
-  const pay = [['Stripe', /stripe/i, /constructEvent\s*\(/], ['VNPay', /vnp_|vnpay/i, /vnp_SecureHash[\s\S]{0,400}createHmac\(\s*['"]sha512|createHmac\(\s*['"]sha512[\s\S]{0,600}vnp_SecureHash/i], ['MoMo', /momo/i, /createHmac\(\s*['"]sha256[\s\S]{0,800}signature|signature[\s\S]{0,800}createHmac\(\s*['"]sha256/i], ['PayOS', /payos/i, /verifyPaymentWebhookData|checksumKey|createHmac\(\s*['"]sha256/i]];
+  // Chỉ coi là "đang bán hàng qua X" khi mã thật sự dùng thư viện/endpoint của X (không khớp chữ "stripe" trong tên biến, tài liệu).
+  const pay = [['Stripe', /from\s+['"]stripe['"]|require\(\s*['"]stripe['"]\s*\)|new\s+Stripe\s*\(/, /constructEvent(Async)?\s*\(/], ['VNPay', /vnp_TmnCode|vnp_SecureHash|from\s+['"]vnpay['"]|require\(\s*['"]vnpay['"]\s*\)/i, /verifyIpnCall|verifyReturnUrl|vnp_SecureHash[\s\S]{0,400}createHmac\(\s*['"]sha512|createHmac\(\s*['"]sha512[\s\S]{0,600}vnp_SecureHash/i], ['MoMo', /momo/i, /createHmac\(\s*['"]sha256[\s\S]{0,800}signature|signature[\s\S]{0,800}createHmac\(\s*['"]sha256/i], ['PayOS', /payos/i, /verifyPaymentWebhookData|checksumKey|createHmac\(\s*['"]sha256/i]];
   const selling = pay.filter(([, re]) => has(re));
   for (const [name, re, verify] of selling) {
     const ok = all.some(([, t]) => re.test(t) && verify.test(t));
@@ -2020,7 +2108,7 @@ async function main(argv) {
     const [tool = 'claude', event = ''] = rest;
     let raw = '';
     try { raw = fs.readFileSync(0, 'utf8'); } catch { raw = ''; }
-    const r = await hookMain(tool, event, raw);
+    const r = await hookMain(tool, event, raw, { plugin: flag('--plugin') });
     if (r.stdout) process.stdout.write(r.stdout);
     if (r.stderr) process.stderr.write(r.stderr + '\n');
     process.exitCode = r.code || 0;

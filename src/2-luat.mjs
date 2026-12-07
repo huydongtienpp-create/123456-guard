@@ -71,7 +71,11 @@ const isClientFile = (rel, cur) => /^\s*['"]use client['"]/m.test(cur)
 const isEnvFile = (rel) => /(^|\/)\.env/.test(rel);
 
 function jwtRole(token) {
-  try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).role || ''; } catch { return ''; }
+  try {
+    const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    // Khóa mặc định của Supabase chạy trên máy (supabase start) là công khai, không phải khóa thật.
+    return p.iss === 'supabase-demo' ? 'demo' : p.role || '';
+  } catch { return ''; }
 }
 // Mẫu khóa: định dạng công khai của nhà cung cấp (OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, khóa riêng PEM).
 const SECRET_PATTERNS = [
@@ -137,13 +141,18 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   }
   // 3) RLS / policy mở. Nguồn: tài liệu Supabase RLS; CVE-2025-48757 (170 app Lovable lộ dữ liệu vì thiếu RLS).
   if (isSql(rel)) {
+    // Câu lệnh chứa dòng: từ "create policy" gần nhất phía trên tới dấu chấm phẩy.
+    const curLines = cur.split('\n');
+    const stmtAt = (no) => { let a = no - 1; while (a > 0 && a > no - 12 && !/create\s+policy/i.test(curLines[a])) a--; let b = no - 1; while (b < curLines.length - 1 && b < no + 12 && !/;/.test(curLines[b])) b++; return curLines.slice(Math.max(0, a), b + 1).join(' '); };
+    const supabase = Object.keys(info?.deps || {}).some((d) => /^@supabase\//.test(d) || d === 'supabase') || /(^|\/)supabase\//i.test(rel) || exists(path.join(root || '.', 'supabase'));
     for (const l of lines) {
       if (/disable\s+row\s+level\s+security/i.test(l.text)) add('tat-rls', 'chan', l.no, `Dòng ${l.no} tắt RLS: bảng sẽ mở cho mọi người có anon key. Giữ RLS, thêm policy đúng thao tác theo auth.uid().`);
-      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text)) add('policy-mo', 'canh_bao', l.no, `Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`);
+      // Policy chỉ cho ĐỌC công khai (for select using (true)) là cách làm đúng cho dữ liệu công khai như bảng giá, sản phẩm.
+      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text) && !/\bfor\s+select\b/i.test(stmtAt(l.no))) add('policy-mo', 'canh_bao', l.no, `Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`);
       if (/grant\s+all\s+on\b[^;]*\bto\s+(anon|public)\b/i.test(l.text)) add('grant-anon', 'canh_bao', l.no, `Dòng ${l.no}: cấp mọi quyền cho anon/public.`);
     }
     const created = [...cur.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?(\w+)"?/gi)].map((m) => m[1]);
-    for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
+    if (supabase) for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
       add('bang-chua-rls', 'canh_bao', 0, `Bảng ${t} mới tạo chưa bật RLS. Thêm: alter table ${t} enable row level security; và policy theo auth.uid().`);
   }
   // 4) Gỡ lớp bảo vệ có sẵn (kiểm chữ ký, kiểm đăng nhập, RLS).
@@ -176,10 +185,11 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
       const changed = asserts(base).filter((x) => !now.has(x)).length;
       if (changed && bA - cA < 2) add('sua-mong-doi', 'canh_bao', 0, `${rel}: đổi ${changed} dòng kiểm tra (giá trị mong đợi) trong test. Nếu test đúng yêu cầu thì sửa mã cho test qua; chỉ sửa test khi chính test sai, và nói rõ lý do với người dùng.`);
     }
-  } else {
+  } else if (!GENERATED.test(rel) && !isConfigFile(rel)) {
     const ign = lines.filter((l) => /@ts-(ignore|nocheck)|eslint-disable(?!-next-line\s+no-console)/.test(l.text)).length;
     const anyN = lines.filter((l) => /(:\s*any\b|\bas\s+any\b)/.test(l.text)).length;
-    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, `${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.`);
+    const tsIgn = lines.filter((l) => /@ts-(ignore|nocheck)/.test(l.text)).length;
+    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, tsIgn ? `${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.` : `${rel}: thêm ${ign} chỗ eslint-disable. Sửa đúng điều lint báo thay vì tắt luật (nếu buộc phải tắt, ghi lý do ngay cạnh).`);
     if (anyN >= 3) add('any', 'nhac', 0, `${rel}: thêm ${anyN} chỗ kiểu any. Khai kiểu thật để TypeScript bắt lỗi giúp.`);
     for (const l of lines) if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l.text)) { add('catch-rong', 'nhac', l.no, `Dòng ${l.no}: catch rỗng nuốt lỗi. Ít nhất ghi log hoặc báo người dùng.`); break; }
     if (base && CODE_EXT.test(rel)) {
@@ -192,7 +202,7 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   }
   // 7) Tệp phình to.
   const n = cur.split('\n').length;
-  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, `${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`);
+  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && !GENERATED.test(rel) && !isTest(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, `${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`);
   // 8) Tệp mới trùng tên tệp có sẵn (Button2.tsx, button-copy.tsx…).
   if (!base && CODE_EXT.test(rel)) {
     const m = path.basename(rel).match(/^(.+?)([-_ ]?(copy|new|moi|v?\d+|old|backup|2))\.[^.]+$/i);

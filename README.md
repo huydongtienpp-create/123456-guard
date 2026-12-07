@@ -32,6 +32,17 @@ irm https://123456.vn/guard.ps1 | iex
 npx github:huydongtienpp-create/123456-guard install
 ```
 
+### Or as a Claude Code plugin (all your projects at once)
+
+```
+/plugin marketplace add huydongtienpp-create/123456-guard
+/plugin install 123456-guard@guard-123456
+```
+
+The plugin runs the same guard in every project you open that has a `.git` folder or `package.json`, and stays quiet everywhere else. If a project already has the per-project install, the plugin steps aside so nothing runs twice. It also adds a `guard-check` skill: ask Claude "is this ready to ship?" or "clean up this codebase" and it runs the health check or pre-launch list and works through the plan.
+
+The per-project install below is still the way to go for Codex, Cursor and Gemini CLI, and when you want the whole team (and CI) on the same rules through Git.
+
 This copies one file to `.123456/guard.mjs` and writes hooks for the agents it finds. Codex asks you to trust the hooks once (`/hooks`). Remove everything with:
 
 ```sh
@@ -69,6 +80,7 @@ node .123456/guard.mjs github                 # adds a CI workflow
 
 - **Evidence over heuristics.** Heuristics only decide *when* to ask for proof; tests and real checks decide *whether* it's safe. No proof, no "vulnerability" claim, so false alarms stay low.
 - **Fail open.** If the guard itself errors, the agent continues and you get a note; it never bricks your session.
+- **Measured on real projects.** Every release is run against popular starters (Next.js SaaS, Supabase, FastAPI, Firebase, VNPay) to keep false alarms down: generated code, test files, shadcn `components/ui`, data tables, sample `.env` files and local Supabase demo keys are not reported as problems.
 - **Local only.** The only network call is to the npm registry when the agent installs a package, to catch hallucinated or typosquatted names.
 
 Messages to the agent are currently in Vietnamese (the project started for Vietnamese vibe coders). Modern agents follow them fine; English messages are on the roadmap.
@@ -108,6 +120,6 @@ Một tệp duy nhất đặt trong dự án, giám sát Claude Code, Codex, Cur
 - **Sẵn sàng cho người dùng thật:** một danh sách trước ra mắt: RLS Supabase, chữ ký webhook thanh toán (Stripe, VNPay, MoMo, payOS), tính tiền ở máy chủ, theo dõi lỗi, giới hạn tần suất, sao lưu.
 - **Không tốn gì:** không thư viện, không gọi AI, không tốn thêm token khi mọi thứ ổn. Guard có lỗi thì AI vẫn làm việc bình thường.
 
-**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux), `irm https://123456.vn/guard.ps1 | iex` (Windows) hoặc `npx github:huydongtienpp-create/123456-guard install`. Gỡ: `node .123456/guard.mjs uninstall`. Cần Node.js 18+; phần kiểm tính tiền và quyền xem dữ liệu cần Node 20+ (khuyến nghị 22.13+), Node 18 sẽ báo "chưa đo được" thay vì đoán.
+**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux), `irm https://123456.vn/guard.ps1 | iex` (Windows) hoặc `npx github:huydongtienpp-create/123456-guard install`. Gỡ: `node .123456/guard.mjs uninstall`. Dùng Claude Code: có thể cài một lần cho mọi dự án bằng plugin: `/plugin marketplace add huydongtienpp-create/123456-guard` rồi `/plugin install 123456-guard@guard-123456` (plugin chỉ chạy trong thư mục có `.git`/`package.json`, và tự nhường nếu dự án đã cài riêng). Cần Node.js 18+; phần kiểm tính tiền và quyền xem dữ liệu cần Node 20+ (khuyến nghị 22.13+), Node 18 sẽ báo "chưa đo được" thay vì đoán.
 
 Muốn AI tự tìm nguyên nhân lỗi, khám giao diện bằng trình duyệt thật, tìm mẫu giao diện: kết nối thêm [123456.vn](https://123456.vn) (miễn phí).

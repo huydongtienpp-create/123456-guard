@@ -17,7 +17,7 @@ const ab = (rel) => path.join(dir, rel);
 
 w('package.json', JSON.stringify({ name: 'shop', scripts: { dev: 'next dev', test: 'node check.js' }, dependencies: { next: '^15.1.0', react: '^19.0.0', 'react-dom': '^19.0.0', '@supabase/supabase-js': '^2.45.0', dayjs: '^1.11.0' }, devDependencies: { tailwindcss: '^4.0.0', typescript: '^5.6.0' } }));
 w('check.js', 'console.log("ok")\n');
-w('lib/price.ts', ['export function formatPrice(n: number) {', '  const rounded = Math.round(n * 100) / 100;', '  const parts = rounded.toFixed(2).split(".");', '  parts[0] = parts[0].replace(/\\B(?=(\\d{3})+(?!\\d))/g, ".");', '  const text = parts.join(",") + " đ";', '  return text.replace(",00", "");', '}', ''].join('\n'));
+w('lib/price.ts', ['export function formatPrice(n: number) {', '  const rounded = Math.round(n * 100) / 100;', '  const parts = rounded.toFixed(2).split(".");', '  parts[0] = parts[0].replace(/\\B(?=(\\d{3})+(?!\\d))/g, ".");', '  const text = parts.join(",") + " đ";', '  const clean = text.replace(",00", "");', '  return clean.trim();', '}', ''].join('\n'));
 w('app/cart/page.tsx', "import { formatPrice } from '../../lib/price';\nexport default function Page() { return <p>{formatPrice(1)}</p>; }\n");
 w('tests/cart.test.ts', "import test from 'node:test';\ntest('cart', () => { expect(1).toBe(1); expect(2).toBe(2); expect(3).toBe(3); });\n");
 fs.mkdirSync(ab('node_modules'), { recursive: true });

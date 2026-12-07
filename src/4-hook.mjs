@@ -296,6 +296,13 @@ export async function hookMain(tool, event, raw, opts = {}) {
   try { inp = raw ? JSON.parse(raw) : {}; } catch { inp = {}; }
   const n = normalize(tool, event, inp);
   const root = findRoot(opts.root || n.cwd || process.cwd());
+  // Chạy từ plugin Claude Code: chỉ làm việc trong thư mục dự án (có git/package.json/.123456), và nhường cho bản cài
+  // trong dự án nếu có, để không chạy hai lần.
+  if (opts.plugin) {
+    const isProject = [DIR, '.git', 'package.json'].some((x) => exists(path.join(root, x)));
+    const local = readText(path.join(root, '.claude', 'settings.json')) || '';
+    if (!isProject || /\.123456[\\/](guard|giam-sat)\.mjs/.test(local)) return respond(tool, n, {});
+  }
   let r = {};
   try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: '123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.' } : {}; }
   return respond(tool, n, r);
