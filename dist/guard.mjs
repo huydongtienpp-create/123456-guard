@@ -320,15 +320,38 @@ function showWorkspaceCredentials(r) {
 
 // ---------- Lệnh nguy hiểm (trước khi AI chạy) ----------
 const SAFE_RM = /^(\.\/)?(node_modules|dist|build|out|\.next|\.nuxt|\.svelte-kit|\.output|\.turbo|\.cache|coverage|tmp|temp|\.parcel-cache|\.vite|storybook-static)(\/.*)?$/;
+const safeTarget = (x) => SAFE_RM.test(String(x).replace(/^['"]|['"]$/g, '').replace(/\\/g, '/').replace(/\/+$/, ''));
+// Xóa đệ quy theo mọi cách hay gặp: rm -r/-rf, rimraf, find -delete / -exec rm, PowerShell Remove-Item -Recurse,
+// cmd rd/rmdir /s, del /s, và đoạn mã một dòng (python -c shutil.rmtree, node -e fs.rmSync recursive, perl rmtree).
+// Trả về { how, targets } của lần xóa đầu tiên có đích không nằm trong danh sách an toàn (node_modules, dist, .next…).
 function rmTargetsUnsafe(cmd) {
-  for (const seg of cmd.split(/&&|\|\||;|\|/)) {
-    const t = seg.trim().split(/\s+/);
-    const i = t.findIndex((x) => /(^|\/)rm$/.test(x));
-    if (i < 0) continue;
-    const flags = t.slice(i + 1).filter((x) => x.startsWith('-')).join('');
-    if (!(/r/i.test(flags) && /f/.test(flags))) continue;
-    const targets = t.slice(i + 1).filter((x) => !x.startsWith('-')).map((x) => x.replace(/^['"]|['"]$/g, ''));
-    if (!targets.length || targets.some((x) => !SAFE_RM.test(x))) return targets.join(' ') || L('(không rõ)', '(unknown)');
+  const unsafe = (how, targets) => (!targets.length || targets.some((x) => !safeTarget(x)) ? { how, targets: targets.join(' ') || L('(không rõ)', '(unknown)') } : null);
+  for (const seg of String(cmd).split(/&&|\|\||;|\||\n|\$\(|`/)) {
+    const t = seg.trim().split(/\s+/).filter(Boolean);
+    const at = (re) => t.findIndex((x) => re.test(x));
+    let i;
+    if ((i = at(/^find$/)) >= 0 && (t.includes('-delete') || t.some((x, k) => /^-(exec|execdir|ok)$/.test(x) && /^(\\?rm|.*\/rm|rmdir)$/.test(t[k + 1] || '')))) {
+      const roots = []; for (const x of t.slice(i + 1)) { if (/^[-(!]/.test(x)) break; roots.push(x); }
+      const r = unsafe('find -delete', roots.length ? roots : ['.']); if (r) return r; continue;
+    }
+    i = at(/^(\\?rm|.*\/rm)$/);
+    if (i >= 0 && t[i - 1] !== 'git') {
+      const flags = t.slice(i + 1).filter((x) => x.startsWith('-')).join(' ');
+      if (/(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(flags)) { const r = unsafe('rm -r', t.slice(i + 1).filter((x) => !x.startsWith('-'))); if (r) return r; }
+      continue;
+    }
+    if ((i = at(/^rimraf$/)) >= 0) { const r = unsafe('rimraf', t.slice(i + 1).filter((x) => !x.startsWith('-'))); if (r) return r; continue; }
+    if ((i = at(/^(Remove-Item|ri|rm|rmdir|del|erase|rd)$/i)) >= 0 && t[i - 1] !== 'git' && t.some((x) => /^-r(ecurse)?$/i.test(x))) {
+      const r = unsafe('Remove-Item -Recurse', t.slice(i + 1).filter((x) => !/^-/.test(x) && !/^\$true$/i.test(x))); if (r) return r; continue;
+    }
+    if ((i = at(/^(rd|rmdir|del|erase)$/i)) >= 0 && t.some((x) => /^\/s$/i.test(x))) {
+      const r = unsafe('rd /s', t.slice(i + 1).filter((x) => !x.startsWith('/'))); if (r) return r; continue;
+    }
+  }
+  // Đoạn mã một dòng xóa đệ quy: chỉ cho qua khi mọi chuỗi trong lệnh đều là thư mục an toàn.
+  if (/(\bpython[\d.]*|\bnode|\bperl|\bruby|\bbun|\bdeno)\b[^\n]*\s-[ce]\s/.test(cmd) && /shutil\.rmtree|\brmtree\b|rmSync\s*\([^)]*recursive|fs\.rm\s*\([^)]*recursive|promises\.rm\s*\([^)]*recursive|FileUtils\.rm_r|\brmdirSync\s*\([^)]*recursive/.test(cmd)) {
+    const lits = [...cmd.matchAll(/'([^'\n]*)'/g), ...cmd.matchAll(/"([^"\n]*)"/g)].map((m) => m[1]).filter((x) => /^[\w./~\\-]+$/.test(x) && !/^(shutil|fs|os|path|recursive|force|true)$/.test(x));
+    return lits.length && lits.every(safeTarget) ? '' : { how: L('mã xóa đệ quy', 'inline recursive delete'), targets: lits.join(' ') || L('(không rõ)', '(unknown)') };
   }
   return '';
 }
@@ -343,6 +366,8 @@ const DANGER_CMDS = [
   [/\bprisma\s+migrate\s+reset\b|\bprisma\s+db\s+push\b[^\n]*(--force-reset|--accept-data-loss)/, L('Lệnh Prisma này xóa dữ liệu trong database.', 'This Prisma command deletes data in the database.')],
   [/\bsupabase\s+db\s+reset\b[^\n]*(--linked|--db-url)/, L('supabase db reset trên database thật xóa toàn bộ dữ liệu.', 'supabase db reset against a real database wipes all data.')],
   [/\b(drizzle-kit\s+drop|sequelize\s+db:drop|rails\s+db:(drop|reset)|artisan\s+migrate:(fresh|reset)|dropdb\s)/, L('Lệnh này xóa database.', 'This command deletes the database.')],
+  [/\bmkfs(\.\w+)?\s|\bdd\b[^\n]*\bof=\/dev\/(sd|nvme|hd|disk|xvd|vd)/, L('Lệnh này ghi đè/định dạng cả ổ đĩa.', 'This command overwrites or formats a whole disk.')],
+  [/base64\s+(-d|--decode|-D)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, L('Lệnh giải mã base64 rồi chạy luôn bằng shell: không xem được nó làm gì.', 'Decoding base64 straight into a shell hides what the command does.')],
   [/\b(flushall|flushdb)\b/i, L('Lệnh này xóa toàn bộ dữ liệu Redis.', 'This command wipes all Redis data.')],
   [/\bdropDatabase\s*\(/, L('Lệnh này xóa database MongoDB.', 'This command drops the MongoDB database.')],
   [/\bfirebase\s+firestore:delete\b/, L('Lệnh này xóa dữ liệu Firestore.', 'This command deletes Firestore data.')],
@@ -353,7 +378,7 @@ export function checkCommand(cmd, cfg) {
   if (!cmd || !cfg.chan_lenh_nguy_hiem) return found;
   if ((cfg.cho_phep_lenh || []).some((re) => { try { return new RegExp(re).test(cmd); } catch { return false; } })) return found;
   const rm = rmTargetsUnsafe(cmd);
-  if (rm) found.push({ id: 'rm-rf', sev: 'chan', msg: L(`rm -rf xóa vĩnh viễn: ${clip(rm, 80)}.`, `rm -rf permanently deletes: ${clip(rm, 80)}.`) });
+  if (rm) found.push({ id: 'rm-rf', sev: 'chan', msg: L(`${rm.how} xóa vĩnh viễn: ${clip(rm.targets, 80)}.`, `${rm.how} permanently deletes: ${clip(rm.targets, 80)}.`) });
   for (const [re, why] of DANGER_CMDS) if (re.test(cmd)) found.push({ id: 'lenh-nguy-hiem', sev: 'chan', msg: why });
   return found;
 }

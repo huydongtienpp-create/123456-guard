@@ -3,10 +3,11 @@
 // node scripts/build.mjs --check  → báo lỗi nếu dist/guard.mjs khác mã nguồn
 import fs from 'node:fs';
 import path from 'node:path';
-const dir = new URL('../src/', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+const dir = fileURLToPath(new URL('../src/', import.meta.url));
 const parts = fs.readdirSync(dir).filter((f) => /^\d-.*\.mjs$/.test(f)).sort();
 const out = parts.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
-const dest = new URL('../dist/guard.mjs', import.meta.url).pathname;
+const dest = fileURLToPath(new URL('../dist/guard.mjs', import.meta.url));
 if (process.argv.includes('--check')) {
   if (!fs.existsSync(dest) || fs.readFileSync(dest, 'utf8') !== out) { console.error('dist/guard.mjs is out of date. Run: node scripts/build.mjs'); process.exitCode = 1; }
 } else {

@@ -19,7 +19,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node scripts/build.mjs --check && GUARD_LANG=vi node --test --test-concurrency=1 test/*.mjs"
+    "test": "node scripts/test.mjs"
   },
   "keywords": [
     "claude-code",

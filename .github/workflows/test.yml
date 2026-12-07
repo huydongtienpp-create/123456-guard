@@ -6,14 +6,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        # Kiểm phần tính tiền và quyền xem dữ liệu cần chế độ permission của Node (20+, khuyến nghị 22.13+).
-        # Node 18 vẫn chạy guard được nhưng các phép kiểm này báo "unmeasured" nên không đưa vào ma trận test.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The price and data-access proofs need Node's permission model (20+, 22.13+ recommended).
         node: [20, 22]
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: npm test
+  node18:
+    # Node 18 still runs the guard; proofs report "unmeasured" there, so only a smoke test runs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 18
+      - run: node dist/guard.mjs help
+      - run: |
+          set +e
+          echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' | node dist/guard.mjs hook claude PreToolUse
+          test $? -eq 2
