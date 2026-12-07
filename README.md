@@ -1,8 +1,21 @@
 # 123456 guard
 
-**Make AI coding agents prove their work.** A single-file, zero-dependency guard that runs as hooks inside Claude Code, Codex, Cursor, Gemini CLI (and Devin/Windsurf via `.claude/settings.json`). It runs entirely on your machine: no AI calls, no code upload, no account.
+**Stop AI coding agents from breaking your app, leaking your keys, or saying "done" when it isn't.**
+
+One file you drop into your project. It watches Claude Code, Codex, Cursor and Gemini CLI (plus Devin/Windsurf via `.claude/settings.json`) while they work. Free, open source, no account, nothing leaves your machine.
 
 [Tiếng Việt bên dưới](#tiếng-việt)
+
+## What you get
+
+- **Your data stays safe.** The agent can't run an unsafe `rm -rf`, force-push over your history, drop or reset your database, or delete your Vercel / Supabase / GitHub project in a hurry.
+- **Your keys stay secret.** It can't read `.env` or hard-code API keys. On install you see exactly which keys already leaked into Git (rotate those now) versus keys that only live on your machine (fine).
+- **"Done" means it actually runs.** Before the agent may finish, your typecheck, lint and tests must pass. If not, it goes back and fixes them (max 3 rounds), while it still remembers what it changed.
+- **No fake fixes.** Editing or deleting tests just to turn them green is caught.
+- **No hallucinated packages.** npm packages that don't exist, or look like typosquats of real ones, are flagged before they land in your project.
+- **Money and privacy bugs caught, even when tests are green.** Prices trusted from the browser, one user reading another user's records: the guard attacks your price and data-access code in a sandbox with changed prices, quantities and viewers.
+- **Ready for real users.** One pre-launch checklist: Supabase RLS, payment webhook signatures, server-side amounts, error tracking, rate limits, backups.
+- **Zero cost, zero friction.** No dependencies, no AI calls, no extra tokens unless something is actually wrong. If the guard itself fails, your agent keeps working.
 
 ## Install (60 seconds)
 
@@ -25,9 +38,9 @@ This copies one file to `.123456/guard.mjs` and writes hooks for the agents it f
 node .123456/guard.mjs uninstall
 ```
 
-Requires Node.js 18+.
+Requires Node.js 18+. The price and data-access proofs run in Node's permission sandbox and need Node 20+ (22.13+ recommended); on Node 18 they report `unmeasured` instead of guessing.
 
-## What it does
+## How it works
 
 | | What you get | How |
 |---|---|---|
@@ -81,15 +94,20 @@ MIT © 123456.vn
 
 ## Tiếng Việt
 
-**Bắt AI lập trình chứng minh việc nó làm.** Một tệp duy nhất, không cần thư viện, chạy dưới dạng hook trong Claude Code, Codex, Cursor, Gemini CLI. Chạy hoàn toàn trên máy bạn: không gọi AI, không gửi mã đi đâu, không cần tài khoản.
+**Không để AI lập trình làm hỏng app, làm lộ khóa bí mật, hay báo "xong" khi chưa chạy được.**
 
-**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux) hoặc `irm https://123456.vn/guard.ps1 | iex` (Windows). Gỡ: `node .123456/guard.mjs uninstall`.
+Một tệp duy nhất đặt trong dự án, giám sát Claude Code, Codex, Cursor, Gemini CLI trong lúc chúng làm việc. Miễn phí, mã nguồn mở, không cần tài khoản, không gửi mã đi đâu.
 
-**Làm gì:**
-- **Chặn việc nguy hiểm:** lệnh xóa dữ liệu, ép đẩy git, xóa database, đọc `.env`, ghi khóa bí mật vào code.
-- **Soi ngay sau mỗi lần sửa:** code trùng lặp, API lỗi thời, gói npm không tồn tại hoặc giả tên, test bị sửa cho qua, RLS bị tắt.
-- **Kiểm tra trước khi AI báo xong:** chạy typecheck, lint, test của dự án; còn lỗi thì AI phải sửa tiếp, tối đa 3 vòng.
-- **Kiểm phần tính tiền và quyền xem dữ liệu:** khai báo trong `.123456/proofs.json`, guard đổi giá, số lượng, người xem để thử; khóa bộ chấm bằng `proof approve`.
-- **Rà khóa bí mật:** tách khóa đã vào Git (phải đổi ngay) với khóa chỉ nằm trên máy.
+**Bạn được gì:**
+- **Không mất dữ liệu:** AI không thể chạy `rm -rf` nguy hiểm, ép đẩy git đè lịch sử, xóa hay reset database, xóa dự án Vercel / Supabase / GitHub.
+- **Không lộ khóa:** AI không đọc được `.env`, không ghi khóa vào code. Lúc cài, bạn biết ngay khóa nào đã lộ lên Git (phải đổi) và khóa nào chỉ nằm trên máy (bình thường).
+- **"Xong" là chạy được thật:** trước khi AI báo xong, typecheck, lint, test phải qua; còn lỗi thì AI sửa tiếp (tối đa 3 vòng) khi còn nhớ mình vừa sửa gì.
+- **Không sửa test cho qua:** AI sửa hay xóa test để test xanh sẽ bị bắt.
+- **Không cài gói "ảo":** gói npm không tồn tại hoặc giả tên gói thật bị báo trước khi vào dự án.
+- **Bắt lỗi tiền và quyền xem dữ liệu dù test đã xanh:** lấy giá từ trình duyệt, người này xem được dữ liệu người kia. Guard đổi giá, số lượng, người xem để tấn công thử phần tính tiền và đọc dữ liệu.
+- **Sẵn sàng cho người dùng thật:** một danh sách trước ra mắt: RLS Supabase, chữ ký webhook thanh toán (Stripe, VNPay, MoMo, payOS), tính tiền ở máy chủ, theo dõi lỗi, giới hạn tần suất, sao lưu.
+- **Không tốn gì:** không thư viện, không gọi AI, không tốn thêm token khi mọi thứ ổn. Guard có lỗi thì AI vẫn làm việc bình thường.
+
+**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux), `irm https://123456.vn/guard.ps1 | iex` (Windows) hoặc `npx github:huydongtienpp-create/123456-guard install`. Gỡ: `node .123456/guard.mjs uninstall`. Cần Node.js 18+; phần kiểm tính tiền và quyền xem dữ liệu cần Node 20+ (khuyến nghị 22.13+), Node 18 sẽ báo "chưa đo được" thay vì đoán.
 
 Muốn AI tự tìm nguyên nhân lỗi, khám giao diện bằng trình duyệt thật, tìm mẫu giao diện: kết nối thêm [123456.vn](https://123456.vn) (miễn phí).
