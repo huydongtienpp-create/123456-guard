@@ -1,7 +1,7 @@
 {
   "name": "123456-guard",
   "displayName": "123456 Guard",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Supervises AI coding agents: blocks destructive commands and secret reads, reviews every edit for security holes and copy-paste, refuses 'done' until tests pass, plus health check and pre-launch checklist.",
   "author": { "name": "Louis", "email": "huy.dongtienpp@gmail.com", "url": "https://123456.vn" },
   "homepage": "https://github.com/huydongtienpp-create/123456-guard",

@@ -65,28 +65,28 @@ export function findDuplicates(root, rel, cur, added, idx) {
   if (best.length < 2) return [];
   const h = best[0];
   const span = `${best[0].from}–${best[best.length - 1].to}`;
-  return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: `Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.` }];
+  return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: L(`Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.`, `New code (lines ${span}) duplicates ${h.other.file}:${h.other.line}. Reuse it or extract a shared function instead of copying.`) }];
 }
 
 // ======================= GÓI NPM =======================
 // Nhóm thư viện làm cùng một việc: dự án có sẵn một cái thì không cài thêm cái khác.
 const SAME_JOB = [
-  ['xử lý ngày giờ', ['moment', 'dayjs', 'date-fns', 'luxon']],
-  ['gọi HTTP', ['axios', 'got', 'node-fetch', 'ky', 'superagent', 'cross-fetch']],
-  ['tiện ích mảng/đối tượng', ['lodash', 'underscore', 'ramda', 'lodash-es']],
-  ['tạo mã ngẫu nhiên', ['uuid', 'nanoid', 'cuid', 'shortid']],
-  ['quản lý state', ['redux', '@reduxjs/toolkit', 'zustand', 'jotai', 'recoil', 'mobx', 'valtio']],
+  [L('xử lý ngày giờ', 'dates and times'), ['moment', 'dayjs', 'date-fns', 'luxon']],
+  [L('gọi HTTP', 'HTTP requests'), ['axios', 'got', 'node-fetch', 'ky', 'superagent', 'cross-fetch']],
+  [L('tiện ích mảng/đối tượng', 'array/object utilities'), ['lodash', 'underscore', 'ramda', 'lodash-es']],
+  [L('tạo mã ngẫu nhiên', 'random IDs'), ['uuid', 'nanoid', 'cuid', 'shortid']],
+  [L('quản lý state', 'state management'), ['redux', '@reduxjs/toolkit', 'zustand', 'jotai', 'recoil', 'mobx', 'valtio']],
   ['form', ['react-hook-form', 'formik', 'react-final-form']],
-  ['kiểm dữ liệu', ['zod', 'yup', 'joi', 'valibot', 'superstruct']],
+  [L('kiểm dữ liệu', 'validation'), ['zod', 'yup', 'joi', 'valibot', 'superstruct']],
   ['icon', ['react-icons', 'lucide-react', '@heroicons/react', '@tabler/icons-react', 'react-feather']],
-  ['thông báo toast', ['react-hot-toast', 'react-toastify', 'sonner', 'notistack']],
-  ['biểu đồ', ['chart.js', 'recharts', '@nivo/core', 'apexcharts', 'echarts', 'victory']],
-  ['ghép className', ['classnames', 'clsx']],
-  ['lấy dữ liệu phía client', ['@tanstack/react-query', 'swr', 'react-query']],
-  ['hiệu ứng', ['framer-motion', 'motion', 'react-spring', 'gsap']],
+  [L('thông báo toast', 'toasts'), ['react-hot-toast', 'react-toastify', 'sonner', 'notistack']],
+  [L('biểu đồ', 'charts'), ['chart.js', 'recharts', '@nivo/core', 'apexcharts', 'echarts', 'victory']],
+  [L('ghép className', 'className joining'), ['classnames', 'clsx']],
+  [L('lấy dữ liệu phía client', 'client-side data fetching'), ['@tanstack/react-query', 'swr', 'react-query']],
+  [L('hiệu ứng', 'animation'), ['framer-motion', 'motion', 'react-spring', 'gsap']],
   ['test', ['jest', 'vitest', 'mocha', 'ava']],
   ['ORM', ['prisma', '@prisma/client', 'drizzle-orm', 'typeorm', 'sequelize', 'mongoose', 'knex']],
-  ['băm mật khẩu', ['bcrypt', 'bcryptjs', 'argon2']],
+  [L('băm mật khẩu', 'password hashing'), ['bcrypt', 'bcryptjs', 'argon2']],
   ['CSS-in-JS', ['styled-components', '@emotion/react', '@emotion/styled', '@stitches/react']],
 ];
 const POPULAR = ['react', 'react-dom', 'next', 'vue', 'nuxt', 'svelte', 'vite', 'express', 'axios', 'lodash', 'moment', 'dayjs', 'zod', 'prisma', '@prisma/client', 'tailwindcss', 'typescript', 'eslint', 'prettier', 'jest', 'vitest', 'dotenv', 'cors', 'helmet', 'mongoose', 'stripe', 'openai', 'uuid', 'nanoid', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'nodemailer', 'socket.io', 'redux', 'zustand', 'swr', 'react-router', 'react-router-dom', 'framer-motion', 'clsx', 'classnames', 'sharp', 'multer', 'pg', 'mysql2', 'sqlite3', 'better-sqlite3', 'redis', 'ioredis', 'firebase', 'firebase-admin', '@supabase/supabase-js', '@supabase/ssr', 'date-fns', 'chart.js', 'recharts', 'react-hook-form', 'yup', 'formik', 'sass', 'postcss', 'autoprefixer', 'webpack', 'babel', 'commander', 'chalk', 'inquirer', 'yargs', 'cheerio', 'puppeteer', 'playwright', 'drizzle-orm', 'next-auth', 'lucide-react', 'react-icons', 'sonner', 'react-hot-toast', 'react-toastify', 'node-fetch', 'got', 'ws', 'body-parser', 'cookie-parser', 'express-session', 'passport', 'morgan', 'winston', 'pino', 'luxon', 'ramda', 'immer', 'graphql', 'apollo-server', '@apollo/client', 'three', 'gsap', 'expo', 'react-native'];
@@ -126,20 +126,20 @@ export async function checkPackages(cmd, info, cfg, fetcher = getJson) {
   for (const name of names) {
     if (info.deps[name]) continue;
     const meta = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2f')}`);
-    if (meta.status === 404) { res.deny.push(`Gói "${name}" không có trên npm: nhiều khả năng AI bịa tên. Tìm đúng tên trong tài liệu chính thức rồi cài.`); continue; }
+    if (meta.status === 404) { res.deny.push(L(`Gói "${name}" không có trên npm: nhiều khả năng AI bịa tên. Tìm đúng tên trong tài liệu chính thức rồi cài.`, `Package "${name}" does not exist on npm: the name is most likely hallucinated. Find the right name in the official docs, then install.`)); continue; }
     if (meta.status !== 200 || !meta.data) continue;
     const near = POPULAR.find((p) => p !== name && name.length >= 4 && lev(p, name) <= 2 && !name.startsWith(p + '-'));
     if (near) {
       const dl = await fetcher(`https://api.npmjs.org/downloads/point/last-week/${name.replace('/', '%2f')}`);
       const weekly = dl.data?.downloads;
-      if (typeof weekly === 'number' && weekly < 1000) { res.deny.push(`Gói "${name}" tên gần giống "${near}" nhưng chỉ ${weekly} lượt tải/tuần: dễ là gói giả mạo. Có phải ý là "${near}"?`); continue; }
+      if (typeof weekly === 'number' && weekly < 1000) { res.deny.push(L(`Gói "${name}" tên gần giống "${near}" nhưng chỉ ${weekly} lượt tải/tuần: dễ là gói giả mạo. Có phải ý là "${near}"?`, `Package "${name}" looks like "${near}" but has only ${weekly} downloads/week: likely a typosquat. Did you mean "${near}"?`)); continue; }
     }
     const latest = meta.data['dist-tags']?.latest;
     const dep = latest && meta.data.versions?.[latest]?.deprecated;
-    if (dep) res.notes.push(`Gói "${name}" đã bị tác giả đánh dấu ngừng dùng: ${clip(dep, 140)}`);
+    if (dep) res.notes.push(L(`Gói "${name}" đã bị tác giả đánh dấu ngừng dùng: ${clip(dep, 140)}`, `Package "${name}" is deprecated by its author: ${clip(dep, 140)}`));
     const grp = SAME_JOB.find(([, list]) => list.includes(name));
     const have = grp && grp[1].filter((x) => x !== name && info.deps[x]);
-    if (have && have.length) res.notes.push(`Dự án đã có ${have.join(', ')} để ${grp[0]}; cài thêm "${name}" là thừa. Dùng thư viện có sẵn, rồi gỡ "${name}".`);
+    if (have && have.length) res.notes.push(L(`Dự án đã có ${have.join(', ')} để ${grp[0]}; cài thêm "${name}" là thừa. Dùng thư viện có sẵn, rồi gỡ "${name}".`, `The project already uses ${have.join(', ')} for ${grp[0]}; "${name}" is redundant. Use the existing library and uninstall "${name}".`));
   }
   return res;
 }
@@ -168,7 +168,7 @@ export function trackShellResult(st, cmd, response) {
   st.errors[sig] = e;
   if (e.count >= 3 && e.told < e.count && (e.count === 3 || e.count % 3 === 0)) {
     e.told = e.count;
-    return { id: 'lap-loi', sev: 'canh_bao', msg: `Lỗi này lặp lại lần thứ ${e.count} sau các lần sửa: «${clip(sig, 90)}». Dừng sửa mò: tóm tắt các cách đã thử, gọi kham_loi (MCP 123456) để lấy hướng khác, hoặc hỏi người dùng.` };
+    return { id: 'lap-loi', sev: 'canh_bao', msg: L(`Lỗi này lặp lại lần thứ ${e.count} sau các lần sửa: «${clip(sig, 90)}». Dừng sửa mò: tóm tắt các cách đã thử, gọi kham_loi (MCP 123456) để lấy hướng khác, hoặc hỏi người dùng.`, `The same error is back after ${e.count} rounds of edits: «${clip(sig, 90)}». Stop guessing: summarize what you tried, call diagnose_error (123456 MCP) for another angle, or ask the user.`) };
   }
   return null;
 }

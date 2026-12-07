@@ -54,11 +54,11 @@ async function deploymentCommand(args) {
   const positional = args.filter((x) => x !== '--json');
   const result = positional.length === 2 ? await verifyDeployment(...positional) : { status: 'invalid_arguments' };
   const messages = {
-    matched: 'Mã commit website công bố khớp với mã cần đối chiếu.',
-    mismatch: 'Website đang công bố một mã commit khác.',
-    unavailable: 'Chưa đọc được tệp phiên bản trên website.',
-    invalid_receipt: 'Tệp phiên bản phải là JSON tối đa 4 KiB, có trường revision là mã commit đầy đủ.',
-    invalid_arguments: 'Cách dùng: deployment https://ten-mien-cua-ban <ma-commit-40-hoac-64-ky-tu-hex> [--json]',
+    matched: L('Mã commit website công bố khớp với mã cần đối chiếu.', 'The commit published by the website matches the expected commit.'),
+    mismatch: L('Website đang công bố một mã commit khác.', 'The website publishes a different commit.'),
+    unavailable: L('Chưa đọc được tệp phiên bản trên website.', 'Could not read the version file on the website.'),
+    invalid_receipt: L('Tệp phiên bản phải là JSON tối đa 4 KiB, có trường revision là mã commit đầy đủ.', 'The version file must be JSON of at most 4 KiB with a revision field holding the full commit hash.'),
+    invalid_arguments: L('Cách dùng: deployment https://ten-mien-cua-ban <ma-commit-40-hoac-64-ky-tu-hex> [--json]', 'Usage: deployment https://your-domain <40-or-64-hex-commit> [--json]'),
   };
   if (args.includes('--json')) say(JSON.stringify(result));
   else say([messages[result.status], result.revision, result.http_status].filter(Boolean).join(' '));

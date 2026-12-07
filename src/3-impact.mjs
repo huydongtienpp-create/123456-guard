@@ -3,8 +3,8 @@
 const impactScript = /\.(?:[cm]?[jt]sx?)$/i;
 const impactLeaf = /\.json$/i;
 const impactExtensions = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.mts', '.cts', '.json'];
-const impactBudget = 'Đã đạt giới hạn đọc đồ thị phụ thuộc. Chạy lại hợp đồng để kiểm chứng.';
-const impactResolution = 'Có phụ thuộc động, bí danh hoặc tệp chưa đọc được. Chạy lại hợp đồng để kiểm chứng.';
+const impactBudget = L('Đã đạt giới hạn đọc đồ thị phụ thuộc. Chạy lại hợp đồng để kiểm chứng.', 'Dependency graph read limit reached. Re-run the contracts to verify.');
+const impactResolution = L('Có phụ thuộc động, bí danh hoặc tệp chưa đọc được. Chạy lại hợp đồng để kiểm chứng.', 'Dynamic imports, aliases or unreadable files found. Re-run the contracts to verify.');
 
 function impactTarget(root, from, spec) {
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));

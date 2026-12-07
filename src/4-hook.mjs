@@ -47,9 +47,9 @@ export function runChecks(root, checks, cfg) {
   const deadline = Date.now() + cfg.nghiem_thu.gioi_han_giay * 1000;
   for (const c of checks) {
     const left = deadline - Date.now();
-    if (left <= 0) return { ok: false, status: 'unmeasured', label: c.label, tail: 'Đã hết thời gian trước khi chạy phép kiểm.' };
+    if (left <= 0) return { ok: false, status: 'unmeasured', label: c.label, tail: L('Đã hết thời gian trước khi chạy phép kiểm.', 'Ran out of time before the check could run.') };
     const r = spawnSync(c.cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: left, env: { ...process.env, CI: '1', FORCE_COLOR: '0' }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-    if (r.error?.code === 'ETIMEDOUT') return { ok: false, status: 'unmeasured', label: c.label, tail: 'Lệnh kiểm tra hết thời gian, chưa có kết quả.' };
+    if (r.error?.code === 'ETIMEDOUT') return { ok: false, status: 'unmeasured', label: c.label, tail: L('Lệnh kiểm tra hết thời gian, chưa có kết quả.', 'The check command timed out without a result.') };
     if (r.status !== 0) {
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.replace(/\x1b\[[0-9;]*m/g, '');
       const lines = out.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim());
@@ -85,11 +85,11 @@ function projectFileKey(root, files) {
 function checkProject(root, cfg, info, withProof = false) {
   const checks = requiredChecks(root, cfg, info);
   if (checks.length && Object.keys(info.deps).length && !exists(path.join(root, 'node_modules')) && !exists(path.join(root, '.pnp.cjs')))
-    return { ok: false, status: 'unmeasured', label: 'dependencies', tail: 'Thiếu dependency của dự án để chạy build/test.' };
+    return { ok: false, status: 'unmeasured', label: 'dependencies', tail: L('Thiếu dependency của dự án để chạy build/test.', 'Project dependencies are missing, so build/test cannot run.') };
   const result = runChecks(root, checks, cfg);
   if (!result.ok) return { status: 'failed', ...result };
   if (!withProof && !cfg.nghiem_thu.lenh?.length && (!info.scripts.test || /no test specified/i.test(info.scripts.test)))
-    return { ok: false, status: 'unmeasured', label: 'test', tail: 'Chưa có lệnh kiểm thử hành vi. Khai báo script test hoặc done_check.commands phù hợp với dự án.' };
+    return { ok: false, status: 'unmeasured', label: 'test', tail: L('Chưa có lệnh kiểm thử hành vi. Khai báo script test hoặc done_check.commands phù hợp với dự án.', 'No behavior test command yet. Add a test script or done_check.commands for this project.') };
   return { ok: true, status: 'passed', commands: checks.map((c) => c.label) };
 }
 
@@ -112,7 +112,7 @@ export async function handle(n, root, opts = {}) {
       const hit = proofProtectedHit(root, n.editPaths.map((p) => relOf(root, p)).filter(Boolean));
       if (hit) {
         bump(st, 'chan-bo-cham'); logEvent(root, { su_kien: 'chan-bo-cham', tep: hit });
-        out.deny = `123456 chặn sửa ${hit}: tệp này thuộc bộ chấm hoặc chính công cụ giám sát. AI không tự sửa để cho qua. Nếu thật sự cần đổi, nói rõ với người dùng; họ tự sửa rồi chạy node .123456/guard.mjs proof approve.`;
+        out.deny = L(`123456 chặn sửa ${hit}: tệp này thuộc bộ chấm hoặc chính công cụ giám sát. AI không tự sửa để cho qua. Nếu thật sự cần đổi, nói rõ với người dùng; họ tự sửa rồi chạy node .123456/guard.mjs proof approve.`, `123456 blocked editing ${hit}: it belongs to the grader or to the guard itself. The AI must not edit it to pass. If it really needs to change, tell the user; they edit it and run node .123456/guard.mjs proof approve.`);
         return out;
       }
     }
@@ -121,14 +121,14 @@ export async function handle(n, root, opts = {}) {
       if (guarded) {
         bump(st, 'chan-bo-cham'); logEvent(root, { su_kien: 'chan-bo-cham', lenh: clip(n.command, 200) });
         out.deny = guarded === 'proof approve'
-          ? '123456: chỉ chủ dự án được duyệt bộ chấm (proof approve), trong terminal của họ. Nhờ người dùng xem lại adapter/test rồi tự chạy lệnh này.'
-          : `123456 chặn lệnh ghi vào ${guarded}: tệp thuộc bộ chấm đã khóa hoặc công cụ giám sát. Nếu cần đổi, để người dùng tự làm rồi chạy node .123456/guard.mjs proof approve.`;
+          ? L('123456: chỉ chủ dự án được duyệt bộ chấm (proof approve), trong terminal của họ. Nhờ người dùng xem lại adapter/test rồi tự chạy lệnh này.', '123456: only the project owner may approve the grader (proof approve), in their own terminal. Ask the user to review the adapter/tests and run it themselves.')
+          : L(`123456 chặn lệnh ghi vào ${guarded}: tệp thuộc bộ chấm đã khóa hoặc công cụ giám sát. Nếu cần đổi, để người dùng tự làm rồi chạy node .123456/guard.mjs proof approve.`, `123456 blocked a command writing to ${guarded}: it belongs to the locked grader or the guard. If it must change, the user does it and runs node .123456/guard.mjs proof approve.`);
         return out;
       }
       const bad = checkCommand(n.command, cfg);
       if (bad.length) { bump(st, 'chan-lenh'); logEvent(root, { su_kien: 'chan-lenh', lenh: clip(n.command, 200) }); out.deny = blockCommandText(bad); return out; }
       const sec = cfg.chan_doc_thua && shellReadsSecret(n.command);
-      if (sec) { bump(st, 'chan-doc'); out.deny = `123456 chặn đọc ${sec}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI.`; return out; }
+      if (sec) { bump(st, 'chan-doc'); out.deny = L(`123456 chặn đọc ${sec}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI.`, `123456 blocked reading ${sec}: files with secret keys must stay out of the AI context.`); return out; }
       if (parseInstall(n.command).length) {
         const pk = await checkPackages(n.command, info, cfg, opts.fetcher);
         if (pk.deny.length) { bump(st, 'chan-goi'); logEvent(root, { su_kien: 'chan-goi', lenh: clip(n.command, 200) }); out.deny = '123456: ' + pk.deny.join(' '); return out; }
@@ -163,7 +163,7 @@ export async function handle(n, root, opts = {}) {
           const added = cur === null ? [] : addedLines(base, cur);
           if (cfg.soi_sau_sua) findings.push(...checkEdit({ root, rel, cur, base, added, cfg, info }));
           if (idx && cur !== null && added.length >= 3) findings.push(...findDuplicates(root, rel, cur, added, idx));
-          if (st.fileEdits[rel] === 8) findings.push({ id: 'sua-mai-mot-tep', sev: 'nhac', file: rel, msg: `${rel} đã bị sửa 8 lần trong phiên này. Nếu đang sửa mò, dừng lại xác định nguyên nhân trước (kham_loi có thể giúp).` });
+          if (st.fileEdits[rel] === 8) findings.push({ id: 'sua-mai-mot-tep', sev: 'nhac', file: rel, msg: L(`${rel} đã bị sửa 8 lần trong phiên này. Nếu đang sửa mò, dừng lại xác định nguyên nhân trước (kham_loi có thể giúp).`, `${rel} has been edited 8 times this session. If you are guessing, stop and find the cause first (diagnose_error can help).`) });
           if (cur !== null) saveSnap(root, rel, cur);
         }
         st.lastScan = Date.now();
@@ -191,15 +191,15 @@ export async function handle(n, root, opts = {}) {
         const rounds = st.proofPending?.signature === signature ? st.proofPending.rounds + 1 : 1;
         st.proofPending = { signature, rounds };
         if (rounds > cfg.nghiem_thu.toi_da_vong) {
-          out.note = '123456: vẫn chưa qua sau ' + (rounds - 1) + ' lượt sửa, cho dừng để bạn xem lại. ' + reason;
+          out.note = L('123456: vẫn chưa qua sau ' + (rounds - 1) + ' lượt sửa, cho dừng để bạn xem lại. ', '123456: still failing after ' + (rounds - 1) + ' fix rounds, letting the agent stop so you can review. ') + reason;
           st.proofPending = null; st.dirty = false;
-        } else out.block = '123456: chưa xong — ' + reason + '\nSửa cho qua rồi mới báo xong (không sửa test hay bộ chấm để cho qua).';
+        } else out.block = L('123456: chưa xong — ', '123456: not done — ') + reason + L('\nSửa cho qua rồi mới báo xong (không sửa test hay bộ chấm để cho qua).', '\nMake it pass before reporting done (do not edit tests or the grader to get there).');
       };
       const useGit = git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';
       const proof = (useGit || st.dirty) ? proofReport(root, { touched: useGit ? [] : localFiles }) : { status: 'not_required', jobs: [], suggestions: [] };
       for (const sg of proof.suggestions || []) noteOnce('goi-y|' + sg.kind + '|' + sg.path,
-        `123456 (gợi ý): ${sg.path} có vẻ là logic ${sg.kind === 'price' ? 'tính tiền' : 'đọc dữ liệu theo người dùng'}. Muốn guard kiểm bằng hành vi thật, khai báo trong .123456/proofs.json (lệnh proof).`);
-      if (proof.locked === false && proof.status !== 'not_required') noteOnce('chua-khoa', '123456: bộ chấm chưa khóa — bạn chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.');
+        L(`123456 (gợi ý): ${sg.path} có vẻ là logic ${sg.kind === 'price' ? 'tính tiền' : 'đọc dữ liệu theo người dùng'}. Muốn guard kiểm bằng hành vi thật, khai báo trong .123456/proofs.json (lệnh proof).`, `123456 (tip): ${sg.path} looks like ${sg.kind === 'price' ? 'pricing' : 'per-user data access'} logic. To have the guard test its real behavior, declare it in .123456/proofs.json (proof command).`));
+      if (proof.locked === false && proof.status !== 'not_required') noteOnce('chua-khoa', L('123456: bộ chấm chưa khóa — bạn chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.', '123456: the grader is not locked — run node .123456/guard.mjs proof approve so the AI cannot edit the adapter and reference tests.'));
       if (proof.status !== 'not_required') {
         const verified = proof.status === 'passed';
         const project = verified ? checkProject(root, cfg, info, true) : null;
@@ -221,7 +221,7 @@ export async function handle(n, root, opts = {}) {
         }
         st.dirty = false; st.proofPending = null;
         const why = verified ? project.label + ': ' + project.tail : describeProof(proof, { suggestions: false });
-        noteOnce('chua-do|' + sha(why), '123456: chưa đủ bằng chứng (không chặn) — ' + clip(why, 600));
+        noteOnce('chua-do|' + sha(why), L('123456: chưa đủ bằng chứng (không chặn) — ', '123456: not enough evidence (not blocking) — ') + clip(why, 600));
         return finish();
       }
       const tracked = useGit ? proofPaths(root, git(root, ['rev-parse', '--verify', 'HEAD']) ? 'HEAD' : emptyTree, false) : null;
@@ -237,13 +237,14 @@ export async function handle(n, root, opts = {}) {
         st.dirty = false; st.proofPending = null;
         const ran = (requiredChecks(root, cfg, info).map((c) => c.label)).join(', ');
         noteOnce('chua-do|' + r.label, r.label === 'test'
-          ? '123456: dự án chưa có test tự động nên chưa kiểm được hành vi' + (ran ? ' (đã chạy: ' + ran + ')' : '') + '. Thêm script test để AI phải qua test trước khi báo xong.'
-          : '123456: chưa kiểm được (' + r.label + ') — ' + clip(r.tail, 300));
+          ? L('123456: dự án chưa có test tự động nên chưa kiểm được hành vi' + (ran ? ' (đã chạy: ' + ran + ')' : '') + '. Thêm script test để AI phải qua test trước khi báo xong.',
+            '123456: the project has no automated tests, so behavior was not checked' + (ran ? ' (ran: ' + ran + ')' : '') + '. Add a test script so the AI must pass tests before reporting done.')
+          : L('123456: chưa kiểm được (' + r.label + ') — ', '123456: could not check (' + r.label + ') — ') + clip(r.tail, 300));
         return finish();
       }
       st.dirty = true;
       bump(st, 'nghiem-thu-hong');
-      const reason = '`' + r.label + '` đang hỏng sau các thay đổi vừa rồi:\n' + clip(r.tail, 1200);
+      const reason = '`' + r.label + '`' + L(' đang hỏng sau các thay đổi vừa rồi:\n', ' is failing after the latest changes:\n') + clip(r.tail, 1200);
       blockOrNote(sha(r.label + r.tail), reason);
       st.stopRounds = st.proofPending?.rounds || 0;
       return finish();
@@ -256,7 +257,7 @@ export async function handle(n, root, opts = {}) {
 const sevRank = (s) => ({ chan: 3, canh_bao: 2, nhac: 1 })[s] || 0;
 function formatFeedback(msgs) {
   const top = msgs.slice(0, 3);
-  return `123456 soi bản sửa:\n- ${top.join('\n- ')}${msgs.length > 3 ? `\n(+${msgs.length - 3} điểm khác, xem: node .123456/guard.mjs report)` : ''}`;
+  return `${L('123456 soi bản sửa', '123456 edit review')}:\n- ${top.join('\n- ')}${msgs.length > 3 ? L(`\n(+${msgs.length - 3} điểm khác, xem: node .123456/guard.mjs report)`, `\n(+${msgs.length - 3} more, see: node .123456/guard.mjs report)`) : ''}`;
 }
 
 // ---------- Định dạng trả lời cho từng công cụ ----------
@@ -296,6 +297,7 @@ export async function hookMain(tool, event, raw, opts = {}) {
   try { inp = raw ? JSON.parse(raw) : {}; } catch { inp = {}; }
   const n = normalize(tool, event, inp);
   const root = findRoot(opts.root || n.cwd || process.cwd());
+  setLang(root);
   // Chạy từ plugin Claude Code: chỉ làm việc trong thư mục dự án (có git/package.json/.123456), và nhường cho bản cài
   // trong dự án nếu có, để không chạy hai lần.
   if (opts.plugin) {
@@ -304,6 +306,6 @@ export async function hookMain(tool, event, raw, opts = {}) {
     if (!isProject || /\.123456[\\/](guard|giam-sat)\.mjs/.test(local)) return respond(tool, n, {});
   }
   let r = {};
-  try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: '123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.' } : {}; }
+  try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: L('123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.', '123456: the guard hit an error while checking, so it let the agent stop. Run node .123456/guard.mjs proof --json to review.') } : {}; }
   return respond(tool, n, r);
 }

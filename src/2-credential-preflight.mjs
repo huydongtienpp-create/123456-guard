@@ -2,13 +2,13 @@
 const credentialTextFile = /(?:^\.env(?:\.|$)|^\.npmrc$|^credentials$|^id_(?:rsa|ed25519|ecdsa)$|^Dockerfile$|\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|php|java|kt|swift|ya?ml|json|toml|ini|conf|sh|ps1|pem|key|txt|tf|tfvars)$)/i;
 const credentialExcludedDirs = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', 'target', '.cache', '__pycache__']);
 const credentialAdditionalFormats = [
-  [/\bsb_secret_[\w-]{20,}/, 'khóa máy chủ Supabase'],
-  [/\baws_secret_access_key['"]?\s*[:=]\s*['"]?(?![^\s'"]*EXAMPLE)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/i, 'khóa bí mật AWS'],
+  [/\bsb_secret_[\w-]{20,}/, L('khóa máy chủ Supabase', 'Supabase server key')],
+  [/\baws_secret_access_key['"]?\s*[:=]\s*['"]?(?![^\s'"]*EXAMPLE)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/i, L('khóa bí mật AWS', 'AWS secret key')],
 ];
 function credentialKind(text) {
   for (const [pattern, kind] of SECRET_PATTERNS) {
     // AKIA là mã định danh công khai. Chỉ ghi nhận AWS khi có phần bí mật.
-    if (kind !== 'khóa AWS' && pattern.test(text)) return kind;
+    if (!/AKIA/.test(pattern.source) && pattern.test(text)) return kind;
   }
   for (const [pattern, kind] of credentialAdditionalFormats) if (pattern.test(text)) return kind;
   const railway = text.match(/\bRAILWAY_(?:API_)?TOKEN['"]?\s*[:=]\s*['"]?([a-z0-9_-]{16,})(?=['"\s,}]|$)/i);
@@ -19,7 +19,7 @@ function credentialKind(text) {
   return '';
 }
 function credentialReportPath(rel) {
-  return credentialKind(rel) ? '[đã ẩn tên tệp]' : rel.replace(/[\u0000-\u001f\u007f\u0080-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
+  return credentialKind(rel) ? L('[đã ẩn tên tệp]', '[file name hidden]') : rel.replace(/[\u0000-\u001f\u007f\u0080-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
 }
 export function scanWorkspaceCredentials(root) {
   const result = { scanned_files: 0, skipped_files: 0, skipped_links: 0, partial: false, findings: [] };
@@ -95,16 +95,16 @@ function credentialScopes(root, findings) {
 const credentialUrgent = (r) => r.findings.filter((f) => f.scope !== 'local');
 function showWorkspaceCredentials(r) {
   const urgent = credentialUrgent(r), local = r.findings.filter((f) => f.scope === 'local');
-  say(`Đã kiểm tra dấu hiệu khóa trong ${r.scanned_files} tệp mã và cấu hình.` + (r.findings.length ? '' : ' Không thấy khóa nào cần xử lý.'));
+  say(L(`Đã kiểm tra dấu hiệu khóa trong ${r.scanned_files} tệp mã và cấu hình.`, `Checked ${r.scanned_files} code and config files for keys.`) + (r.findings.length ? '' : L(' Không thấy khóa nào cần xử lý.', ' No keys need attention.')));
   if (urgent.length) {
-    say(urgent.some((f) => f.scope === 'git') ? '  Cần xử lý ngay — khóa đã hoặc sắp vào Git (coi như đã lộ):' : '  Cần xem lại (thư mục chưa dùng Git):');
+    say(urgent.some((f) => f.scope === 'git') ? L('  Cần xử lý ngay — khóa đã hoặc sắp vào Git (coi như đã lộ):', '  Act now — these keys are in Git or about to be (treat them as leaked):') : L('  Cần xem lại (thư mục chưa dùng Git):', '  Review these (folder is not under Git):'));
     for (const f of urgent) say(`    • ${f.file}:${f.line} — ${f.kind}`);
-    say('    Nếu là khóa thật: thu hồi hoặc tạo khóa mới ở nhà cung cấp, xóa khỏi mã, đọc từ biến môi trường.');
+    say(L('    Nếu là khóa thật: thu hồi hoặc tạo khóa mới ở nhà cung cấp, xóa khỏi mã, đọc từ biến môi trường.', '    If a key is real: revoke or rotate it at the provider, remove it from the code, read it from an environment variable.'));
   }
   if (local.length) {
-    say('  Chỉ có trên máy bạn (Git bỏ qua) — bình thường cho máy dev:');
+    say(L('  Chỉ có trên máy bạn (Git bỏ qua) — bình thường cho máy dev:', '  Only on your machine (git-ignored) — normal for a dev machine:'));
     for (const f of local) say(`    • ${f.file}:${f.line} — ${f.kind}`);
-    say('    123456 đã chặn AI đọc các tệp này. Khi làm việc với AI, nên dùng khóa thử/staging thay vì khóa production quyền rộng.');
+    say(L('    123456 đã chặn AI đọc các tệp này. Khi làm việc với AI, nên dùng khóa thử/staging thay vì khóa production quyền rộng.', '    123456 blocks the AI from reading these files. When working with AI, prefer test/staging keys over broad production keys.'));
   }
-  if (r.partial) say('  Chưa quét hết phạm vi vì giới hạn dung lượng, số mục hoặc quyền đọc.');
+  if (r.partial) say(L('  Chưa quét hết phạm vi vì giới hạn dung lượng, số mục hoặc quyền đọc.', '  Scan incomplete because of size, entry-count or permission limits.'));
 }

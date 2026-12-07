@@ -83,7 +83,9 @@ node .123456/guard.mjs github                 # adds a CI workflow
 - **Measured on real projects.** Every release is run against popular starters (Next.js SaaS, Supabase, FastAPI, Firebase, VNPay) to keep false alarms down: generated code, test files, shadcn `components/ui`, data tables, sample `.env` files and local Supabase demo keys are not reported as problems.
 - **Local only.** The only network call is to the npm registry when the agent installs a package, to catch hallucinated or typosquatted names.
 
-Messages to the agent are currently in Vietnamese (the project started for Vietnamese vibe coders). Modern agents follow them fine; English messages are on the roadmap.
+### Language
+
+Every message (to the agent and to you) comes in English or Vietnamese. The guard picks, in order: the `GUARD_LANG` environment variable (`en` / `vi`), `"language"` in `.123456/config.json`, then your system language. Set it at install time with `install --lang=en` or `--lang=vi`, or edit the config later.
 
 ## Optional: 123456.vn
 
@@ -120,6 +122,6 @@ Một tệp duy nhất đặt trong dự án, giám sát Claude Code, Codex, Cur
 - **Sẵn sàng cho người dùng thật:** một danh sách trước ra mắt: RLS Supabase, chữ ký webhook thanh toán (Stripe, VNPay, MoMo, payOS), tính tiền ở máy chủ, theo dõi lỗi, giới hạn tần suất, sao lưu.
 - **Không tốn gì:** không thư viện, không gọi AI, không tốn thêm token khi mọi thứ ổn. Guard có lỗi thì AI vẫn làm việc bình thường.
 
-**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux), `irm https://123456.vn/guard.ps1 | iex` (Windows) hoặc `npx github:huydongtienpp-create/123456-guard install`. Gỡ: `node .123456/guard.mjs uninstall`. Dùng Claude Code: có thể cài một lần cho mọi dự án bằng plugin: `/plugin marketplace add huydongtienpp-create/123456-guard` rồi `/plugin install 123456-guard@guard-123456` (plugin chỉ chạy trong thư mục có `.git`/`package.json`, và tự nhường nếu dự án đã cài riêng). Cần Node.js 18+; phần kiểm tính tiền và quyền xem dữ liệu cần Node 20+ (khuyến nghị 22.13+), Node 18 sẽ báo "chưa đo được" thay vì đoán.
+**Cài:** trong thư mục dự án chạy `curl -fsSL https://123456.vn/guard.sh | sh` (macOS/Linux), `irm https://123456.vn/guard.ps1 | iex` (Windows) hoặc `npx github:huydongtienpp-create/123456-guard install`. Gỡ: `node .123456/guard.mjs uninstall`. Dùng Claude Code: có thể cài một lần cho mọi dự án bằng plugin: `/plugin marketplace add huydongtienpp-create/123456-guard` rồi `/plugin install 123456-guard@guard-123456` (plugin chỉ chạy trong thư mục có `.git`/`package.json`, và tự nhường nếu dự án đã cài riêng). Thông báo có tiếng Việt và tiếng Anh: cài từ 123456.vn mặc định tiếng Việt; đổi bằng `install --lang=vi|en`, `"language"` trong `.123456/config.json` hoặc biến môi trường `GUARD_LANG`. Cần Node.js 18+; phần kiểm tính tiền và quyền xem dữ liệu cần Node 20+ (khuyến nghị 22.13+), Node 18 sẽ báo "chưa đo được" thay vì đoán.
 
 Muốn AI tự tìm nguyên nhân lỗi, khám giao diện bằng trình duyệt thật, tìm mẫu giao diện: kết nối thêm [123456.vn](https://123456.vn) (miễn phí).

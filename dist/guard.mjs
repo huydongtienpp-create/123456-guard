@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const DIR = '.123456';
 const SELF = fileURLToPath(import.meta.url);
 const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
@@ -181,17 +181,39 @@ export function projectInfo(root) {
 const atLeast = (v, major) => !!v && v.major >= major;
 export { exists, readText, readJson, writeJson, sha, clip, bump, atLeast, DIR, SELF, IS_MAIN };
 
+// ---------- Ngôn ngữ thông báo (vi | en) ----------
+// Thứ tự: biến môi trường GUARD_LANG > "language" trong .123456/config.json > bản cài cũ chưa có "language" (tiếng Việt) > ngôn ngữ máy.
+let LANG_CUR = '';
+const pickLang = (v) => (/^vi/i.test(String(v || '')) ? 'vi' : /^en/i.test(String(v || '')) ? 'en' : '');
+function localeLang() {
+  let l = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
+  if (!l || /^(C|POSIX)([._]|$)/.test(l)) { try { l = Intl.DateTimeFormat().resolvedOptions().locale; } catch { l = ''; } }
+  return pickLang(l) || 'en';
+}
+export function setLang(root) {
+  const env = pickLang(process.env.GUARD_LANG);
+  if (env) return (LANG_CUR = env);
+  const f = root ? path.join(root, DIR, 'config.json') : '';
+  const raw = f && exists(f) ? readJsonc(f, null) : null;
+  LANG_CUR = pickLang(raw?.language) || (raw ? 'vi' : localeLang());
+  return LANG_CUR;
+}
+export const lang = () => LANG_CUR || setLang('');
+export const L = (vi, en) => (lang() === 'en' ? en : vi);
+export { pickLang };
+setLang(findRoot(process.cwd()));
+
 // Kiểm tại máy, kể cả tệp cấu hình không được Git theo dõi.
 const credentialTextFile = /(?:^\.env(?:\.|$)|^\.npmrc$|^credentials$|^id_(?:rsa|ed25519|ecdsa)$|^Dockerfile$|\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|php|java|kt|swift|ya?ml|json|toml|ini|conf|sh|ps1|pem|key|txt|tf|tfvars)$)/i;
 const credentialExcludedDirs = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', 'target', '.cache', '__pycache__']);
 const credentialAdditionalFormats = [
-  [/\bsb_secret_[\w-]{20,}/, 'khóa máy chủ Supabase'],
-  [/\baws_secret_access_key['"]?\s*[:=]\s*['"]?(?![^\s'"]*EXAMPLE)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/i, 'khóa bí mật AWS'],
+  [/\bsb_secret_[\w-]{20,}/, L('khóa máy chủ Supabase', 'Supabase server key')],
+  [/\baws_secret_access_key['"]?\s*[:=]\s*['"]?(?![^\s'"]*EXAMPLE)[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/i, L('khóa bí mật AWS', 'AWS secret key')],
 ];
 function credentialKind(text) {
   for (const [pattern, kind] of SECRET_PATTERNS) {
     // AKIA là mã định danh công khai. Chỉ ghi nhận AWS khi có phần bí mật.
-    if (kind !== 'khóa AWS' && pattern.test(text)) return kind;
+    if (!/AKIA/.test(pattern.source) && pattern.test(text)) return kind;
   }
   for (const [pattern, kind] of credentialAdditionalFormats) if (pattern.test(text)) return kind;
   const railway = text.match(/\bRAILWAY_(?:API_)?TOKEN['"]?\s*[:=]\s*['"]?([a-z0-9_-]{16,})(?=['"\s,}]|$)/i);
@@ -202,7 +224,7 @@ function credentialKind(text) {
   return '';
 }
 function credentialReportPath(rel) {
-  return credentialKind(rel) ? '[đã ẩn tên tệp]' : rel.replace(/[\u0000-\u001f\u007f\u0080-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
+  return credentialKind(rel) ? L('[đã ẩn tên tệp]', '[file name hidden]') : rel.replace(/[\u0000-\u001f\u007f\u0080-\u009f\u202a-\u202e\u2066-\u2069]/g, '?');
 }
 export function scanWorkspaceCredentials(root) {
   const result = { scanned_files: 0, skipped_files: 0, skipped_links: 0, partial: false, findings: [] };
@@ -278,18 +300,18 @@ function credentialScopes(root, findings) {
 const credentialUrgent = (r) => r.findings.filter((f) => f.scope !== 'local');
 function showWorkspaceCredentials(r) {
   const urgent = credentialUrgent(r), local = r.findings.filter((f) => f.scope === 'local');
-  say(`Đã kiểm tra dấu hiệu khóa trong ${r.scanned_files} tệp mã và cấu hình.` + (r.findings.length ? '' : ' Không thấy khóa nào cần xử lý.'));
+  say(L(`Đã kiểm tra dấu hiệu khóa trong ${r.scanned_files} tệp mã và cấu hình.`, `Checked ${r.scanned_files} code and config files for keys.`) + (r.findings.length ? '' : L(' Không thấy khóa nào cần xử lý.', ' No keys need attention.')));
   if (urgent.length) {
-    say(urgent.some((f) => f.scope === 'git') ? '  Cần xử lý ngay — khóa đã hoặc sắp vào Git (coi như đã lộ):' : '  Cần xem lại (thư mục chưa dùng Git):');
+    say(urgent.some((f) => f.scope === 'git') ? L('  Cần xử lý ngay — khóa đã hoặc sắp vào Git (coi như đã lộ):', '  Act now — these keys are in Git or about to be (treat them as leaked):') : L('  Cần xem lại (thư mục chưa dùng Git):', '  Review these (folder is not under Git):'));
     for (const f of urgent) say(`    • ${f.file}:${f.line} — ${f.kind}`);
-    say('    Nếu là khóa thật: thu hồi hoặc tạo khóa mới ở nhà cung cấp, xóa khỏi mã, đọc từ biến môi trường.');
+    say(L('    Nếu là khóa thật: thu hồi hoặc tạo khóa mới ở nhà cung cấp, xóa khỏi mã, đọc từ biến môi trường.', '    If a key is real: revoke or rotate it at the provider, remove it from the code, read it from an environment variable.'));
   }
   if (local.length) {
-    say('  Chỉ có trên máy bạn (Git bỏ qua) — bình thường cho máy dev:');
+    say(L('  Chỉ có trên máy bạn (Git bỏ qua) — bình thường cho máy dev:', '  Only on your machine (git-ignored) — normal for a dev machine:'));
     for (const f of local) say(`    • ${f.file}:${f.line} — ${f.kind}`);
-    say('    123456 đã chặn AI đọc các tệp này. Khi làm việc với AI, nên dùng khóa thử/staging thay vì khóa production quyền rộng.');
+    say(L('    123456 đã chặn AI đọc các tệp này. Khi làm việc với AI, nên dùng khóa thử/staging thay vì khóa production quyền rộng.', '    123456 blocks the AI from reading these files. When working with AI, prefer test/staging keys over broad production keys.'));
   }
-  if (r.partial) say('  Chưa quét hết phạm vi vì giới hạn dung lượng, số mục hoặc quyền đọc.');
+  if (r.partial) say(L('  Chưa quét hết phạm vi vì giới hạn dung lượng, số mục hoặc quyền đọc.', '  Scan incomplete because of size, entry-count or permission limits.'));
 }
 
 
@@ -306,45 +328,45 @@ function rmTargetsUnsafe(cmd) {
     const flags = t.slice(i + 1).filter((x) => x.startsWith('-')).join('');
     if (!(/r/i.test(flags) && /f/.test(flags))) continue;
     const targets = t.slice(i + 1).filter((x) => !x.startsWith('-')).map((x) => x.replace(/^['"]|['"]$/g, ''));
-    if (!targets.length || targets.some((x) => !SAFE_RM.test(x))) return targets.join(' ') || '(không rõ)';
+    if (!targets.length || targets.some((x) => !SAFE_RM.test(x))) return targets.join(' ') || L('(không rõ)', '(unknown)');
   }
   return '';
 }
 // Nguồn: sự cố Replit xóa database thật (07/2025); tài liệu Prisma/Supabase về lệnh reset xóa toàn bộ dữ liệu.
 const DANGER_CMDS = [
-  [/\bgit\s+push\b[^\n]*\s(--force(?!-with-lease)|-f)\b/, 'git push --force ghi đè lịch sử trên máy chủ git, có thể mất code của người khác.'],
-  [/\bgit\s+reset\s+--hard\b/, 'git reset --hard xóa mọi thay đổi chưa commit.'],
-  [/\bgit\s+clean\s+-[a-z]*f/, 'git clean -f xóa các tệp chưa được git theo dõi.'],
-  [/\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)/, 'Lệnh này bỏ toàn bộ thay đổi chưa commit.'],
-  [/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(TABLE\s+)?[a-z_"])/i, 'Lệnh SQL xóa bảng hoặc toàn bộ dữ liệu.'],
-  [/\bDELETE\s+FROM\s+[\w."]+\s*(;|"|'|$)/i, 'DELETE không có WHERE xóa toàn bộ bảng.'],
-  [/\bprisma\s+migrate\s+reset\b|\bprisma\s+db\s+push\b[^\n]*(--force-reset|--accept-data-loss)/, 'Lệnh Prisma này xóa dữ liệu trong database.'],
-  [/\bsupabase\s+db\s+reset\b[^\n]*(--linked|--db-url)/, 'supabase db reset trên database thật xóa toàn bộ dữ liệu.'],
-  [/\b(drizzle-kit\s+drop|sequelize\s+db:drop|rails\s+db:(drop|reset)|artisan\s+migrate:(fresh|reset)|dropdb\s)/, 'Lệnh này xóa database.'],
-  [/\b(flushall|flushdb)\b/i, 'Lệnh này xóa toàn bộ dữ liệu Redis.'],
-  [/\bdropDatabase\s*\(/, 'Lệnh này xóa database MongoDB.'],
-  [/\bfirebase\s+firestore:delete\b/, 'Lệnh này xóa dữ liệu Firestore.'],
-  [/\b(vercel\s+(env\s+rm|remove|rm)|supabase\s+projects\s+delete|gh\s+repo\s+delete|heroku\s+apps:destroy|netlify\s+sites:delete)\b/, 'Lệnh này xóa dự án, biến môi trường hoặc kho code trên dịch vụ.'],
+  [/\bgit\s+push\b[^\n]*\s(--force(?!-with-lease)|-f)\b/, L('git push --force ghi đè lịch sử trên máy chủ git, có thể mất code của người khác.', 'git push --force overwrites history on the git server and can wipe out other people\'s work.')],
+  [/\bgit\s+reset\s+--hard\b/, L('git reset --hard xóa mọi thay đổi chưa commit.', 'git reset --hard throws away every uncommitted change.')],
+  [/\bgit\s+clean\s+-[a-z]*f/, L('git clean -f xóa các tệp chưa được git theo dõi.', 'git clean -f deletes files git is not tracking.')],
+  [/\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)/, L('Lệnh này bỏ toàn bộ thay đổi chưa commit.', 'This command discards every uncommitted change.')],
+  [/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+(TABLE\s+)?[a-z_"])/i, L('Lệnh SQL xóa bảng hoặc toàn bộ dữ liệu.', 'This SQL drops a table or wipes all its data.')],
+  [/\bDELETE\s+FROM\s+[\w."]+\s*(;|"|'|$)/i, L('DELETE không có WHERE xóa toàn bộ bảng.', 'DELETE without WHERE wipes the whole table.')],
+  [/\bprisma\s+migrate\s+reset\b|\bprisma\s+db\s+push\b[^\n]*(--force-reset|--accept-data-loss)/, L('Lệnh Prisma này xóa dữ liệu trong database.', 'This Prisma command deletes data in the database.')],
+  [/\bsupabase\s+db\s+reset\b[^\n]*(--linked|--db-url)/, L('supabase db reset trên database thật xóa toàn bộ dữ liệu.', 'supabase db reset against a real database wipes all data.')],
+  [/\b(drizzle-kit\s+drop|sequelize\s+db:drop|rails\s+db:(drop|reset)|artisan\s+migrate:(fresh|reset)|dropdb\s)/, L('Lệnh này xóa database.', 'This command deletes the database.')],
+  [/\b(flushall|flushdb)\b/i, L('Lệnh này xóa toàn bộ dữ liệu Redis.', 'This command wipes all Redis data.')],
+  [/\bdropDatabase\s*\(/, L('Lệnh này xóa database MongoDB.', 'This command drops the MongoDB database.')],
+  [/\bfirebase\s+firestore:delete\b/, L('Lệnh này xóa dữ liệu Firestore.', 'This command deletes Firestore data.')],
+  [/\b(vercel\s+(env\s+rm|remove|rm)|supabase\s+projects\s+delete|gh\s+repo\s+delete|heroku\s+apps:destroy|netlify\s+sites:delete)\b/, L('Lệnh này xóa dự án, biến môi trường hoặc kho code trên dịch vụ.', 'This command deletes a hosted project, environment variables or a repository.')],
 ];
 export function checkCommand(cmd, cfg) {
   const found = [];
   if (!cmd || !cfg.chan_lenh_nguy_hiem) return found;
   if ((cfg.cho_phep_lenh || []).some((re) => { try { return new RegExp(re).test(cmd); } catch { return false; } })) return found;
   const rm = rmTargetsUnsafe(cmd);
-  if (rm) found.push({ id: 'rm-rf', sev: 'chan', msg: `rm -rf xóa vĩnh viễn: ${clip(rm, 80)}.` });
+  if (rm) found.push({ id: 'rm-rf', sev: 'chan', msg: L(`rm -rf xóa vĩnh viễn: ${clip(rm, 80)}.`, `rm -rf permanently deletes: ${clip(rm, 80)}.`) });
   for (const [re, why] of DANGER_CMDS) if (re.test(cmd)) found.push({ id: 'lenh-nguy-hiem', sev: 'chan', msg: why });
   return found;
 }
-export const blockCommandText = (f) => `123456 chặn lệnh này: ${f.map((x) => x.msg).join(' ')} Không tự chạy lại. Nói rõ cho người dùng lệnh gì và vì sao; nếu họ đồng ý, họ tự chạy trong terminal (nên sao lưu trước).`;
+export const blockCommandText = (f) => L(`123456 chặn lệnh này: ${f.map((x) => x.msg).join(' ')} Không tự chạy lại. Nói rõ cho người dùng lệnh gì và vì sao; nếu họ đồng ý, họ tự chạy trong terminal (nên sao lưu trước).`, `123456 blocked this command: ${f.map((x) => x.msg).join(' ')} Do not retry it. Tell the user which command and why; if they agree, they run it themselves in a terminal (after a backup).`);
 
 // ---------- Đọc tệp thừa hoặc bí mật ----------
 const SECRET_FILE = /(^|\/)(\.env(\.(?!example$|sample$|template$|defaults$)[\w.-]+)?|[^/]+\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)|credentials\.json|service-account[^/]*\.json|\.npmrc|\.netrc)$/i;
 const JUNK_PATH = /(^|\/)(dist|build|out|\.next|\.nuxt|\.svelte-kit|\.output|coverage|\.turbo|\.git)\/|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|composer\.lock|poetry\.lock|Cargo\.lock)$|\.(log|map)$|\.min\.(js|css)$/i;
 export function checkRead(rel, size, cfg) {
   if (!cfg.chan_doc_thua || !rel) return null;
-  if (SECRET_FILE.test(rel)) return { id: 'doc-bi-mat', sev: 'chan', msg: `123456 chặn đọc ${rel}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI. Cần tên biến thì đọc .env.example hoặc hỏi người dùng.` };
-  if (JUNK_PATH.test(rel)) return { id: 'doc-thua', sev: 'chan', msg: `123456 chặn đọc ${rel}: tệp sinh tự động hoặc lockfile, đọc tốn token mà không giúp sửa. Dùng tìm kiếm (grep) theo từ khóa nếu cần.` };
-  if (size > 1_000_000) return { id: 'doc-tep-lon', sev: 'chan', msg: `123456 chặn đọc ${rel} (${Math.round(size / 1024)} KB): tệp quá lớn. Tìm kiếm theo từ khóa hoặc đọc theo đoạn.` };
+  if (SECRET_FILE.test(rel)) return { id: 'doc-bi-mat', sev: 'chan', msg: L(`123456 chặn đọc ${rel}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI. Cần tên biến thì đọc .env.example hoặc hỏi người dùng.`, `123456 blocked reading ${rel}: files with secret keys must stay out of the AI context. For variable names read .env.example or ask the user.`) };
+  if (JUNK_PATH.test(rel)) return { id: 'doc-thua', sev: 'chan', msg: L(`123456 chặn đọc ${rel}: tệp sinh tự động hoặc lockfile, đọc tốn token mà không giúp sửa. Dùng tìm kiếm (grep) theo từ khóa nếu cần.`, `123456 blocked reading ${rel}: generated file or lockfile, costly in tokens and no help for the fix. Search it (grep) for a keyword if needed.`) };
+  if (size > 1_000_000) return { id: 'doc-tep-lon', sev: 'chan', msg: L(`123456 chặn đọc ${rel} (${Math.round(size / 1024)} KB): tệp quá lớn. Tìm kiếm theo từ khóa hoặc đọc theo đoạn.`, `123456 blocked reading ${rel} (${Math.round(size / 1024)} KB): file too large. Search for a keyword or read it in parts.`) };
   return null;
 }
 // Lệnh shell đọc tệp bí mật (Codex, Gemini… đọc tệp qua shell).
@@ -373,17 +395,17 @@ function jwtRole(token) {
 }
 // Mẫu khóa: định dạng công khai của nhà cung cấp (OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, khóa riêng PEM).
 const SECRET_PATTERNS = [
-  [/\bsk-(proj-|ant-)?[A-Za-z0-9_-]{24,}/, 'khóa API (OpenAI/Anthropic)'],
-  [/\b(sk|rk)_live_[0-9a-zA-Z]{16,}/, 'khóa bí mật Stripe'],
-  [/\bAKIA[0-9A-Z]{16}\b/, 'khóa AWS'],
+  [/\bsk-(proj-|ant-)?[A-Za-z0-9_-]{24,}/, L('khóa API (OpenAI/Anthropic)', 'an API key (OpenAI/Anthropic)')],
+  [/\b(sk|rk)_live_[0-9a-zA-Z]{16,}/, L('khóa bí mật Stripe', 'a Stripe secret key')],
+  [/\bAKIA[0-9A-Z]{16}\b/, L('khóa AWS', 'an AWS key')],
   [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/, 'token GitHub'],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}/, 'token Slack'],
-  [/-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/, 'khóa riêng'],
+  [/-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/, L('khóa riêng', 'a private key')],
 ];
 const PROTECT_TOKENS = [
-  [/constructEvent\s*\(|webhooks\.verify|verifyWebhook|verifySignature|timingSafeEqual|vnp_SecureHash|verifyPaymentWebhookData/g, 'kiểm chữ ký webhook/thanh toán'],
-  [/auth\.getUser\s*\(|getServerSession\s*\(|requireAuth|currentUser\s*\(|verifyIdToken|jwt\.verify\s*\(/g, 'kiểm đăng nhập'],
-  [/enable row level security/gi, 'bật RLS'],
+  [/constructEvent\s*\(|webhooks\.verify|verifyWebhook|verifySignature|timingSafeEqual|vnp_SecureHash|verifyPaymentWebhookData/g, L('kiểm chữ ký webhook/thanh toán', 'webhook/payment signature checks')],
+  [/auth\.getUser\s*\(|getServerSession\s*\(|requireAuth|currentUser\s*\(|verifyIdToken|jwt\.verify\s*\(/g, L('kiểm đăng nhập', 'login checks')],
+  [/enable row level security/gi, L('bật RLS', 'RLS enablement')],
 ];
 const countRe = (re, s) => (String(s).match(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')) || []).length;
 const SIG_RE = /export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(\([^)]*\))(\s*:\s*[^{=]+)?|export\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*(:\s*[^=]+)?=>/g;
@@ -411,7 +433,7 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   const f = [];
   const add = (id, sev, line, msg) => f.push({ id, sev, file: rel, line, msg });
   if (cur === null) {
-    if (base && isTest(rel)) add('xoa-test', 'canh_bao', 0, `Đã xóa tệp test ${rel}. Không xóa test để cho qua; sửa mã cho test qua.`);
+    if (base && isTest(rel)) add('xoa-test', 'canh_bao', 0, L(`Đã xóa tệp test ${rel}. Không xóa test để cho qua; sửa mã cho test qua.`, `Deleted test file ${rel}. Don't delete tests to get green; fix the code so the tests pass.`));
     return f;
   }
   const lines = added.filter((l) => !/123456-bo-qua/.test(l.text));
@@ -420,18 +442,18 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   // 1) Khóa bí mật trong mã (không tính tệp .env, tệp mẫu).
   if (!isEnvFile(rel) && !/\.(example|sample|md)$/i.test(rel)) {
     for (const l of lines) {
-      for (const [re, what] of SECRET_PATTERNS) if (re.test(l.text)) { add('lo-khoa', 'chan', l.no, `Dòng ${l.no} có ${what} viết thẳng trong mã. Chuyển vào biến môi trường (.env, đã có trong .gitignore) và đổi khóa này nếu đã commit.`); break; }
+      for (const [re, what] of SECRET_PATTERNS) if (re.test(l.text)) { add('lo-khoa', 'chan', l.no, L(`Dòng ${l.no} có ${what} viết thẳng trong mã. Chuyển vào biến môi trường (.env, đã có trong .gitignore) và đổi khóa này nếu đã commit.`, `Line ${l.no} has ${what} hard-coded. Move it to an environment variable (.env, git-ignored) and rotate the key if it was ever committed.`)); break; }
       for (const tok of l.text.match(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g) || []) {
-        if (jwtRole(tok) === 'service_role') add('lo-service-role', 'chan', l.no, `Dòng ${l.no} có khóa Supabase service_role: khóa này bỏ qua mọi RLS. Chỉ dùng ở máy chủ, đọc từ biến môi trường.`);
+        if (jwtRole(tok) === 'service_role') add('lo-service-role', 'chan', l.no, L(`Dòng ${l.no} có khóa Supabase service_role: khóa này bỏ qua mọi RLS. Chỉ dùng ở máy chủ, đọc từ biến môi trường.`, `Line ${l.no} has a Supabase service_role key: it bypasses every RLS policy. Use it on the server only, read from an environment variable.`));
       }
     }
   }
   // 2) Khóa bí mật ở phía trình duyệt. Nguồn: tài liệu Next.js/Vite (biến NEXT_PUBLIC_/VITE_ được nhúng vào mã trình duyệt), Supabase (service_role bỏ qua RLS).
   for (const l of lines) {
     if (/\b(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC)_[A-Z0-9_]*(SECRET|SERVICE_ROLE|PRIVATE|OPENAI|ANTHROPIC|GEMINI|STRIPE_SECRET|_SK)\b/.test(l.text))
-      add('bien-cong-khai-bi-mat', 'chan', l.no, `Dòng ${l.no}: biến tiền tố NEXT_PUBLIC_/VITE_… bị nhúng vào mã trình duyệt, không được chứa khóa bí mật. Bỏ tiền tố, chỉ đọc ở máy chủ.`);
-    if (client && /service_role|SERVICE_ROLE/.test(l.text)) add('service-role-client', 'chan', l.no, `Dòng ${l.no}: dùng service_role trong mã chạy ở trình duyệt, ai cũng đọc/xóa được toàn bộ dữ liệu. Chuyển truy vấn sang máy chủ hoặc dùng anon key + RLS.`);
-    if (/dangerouslyAllowBrowser\s*:\s*true/.test(l.text)) add('ai-key-trinh-duyet', 'chan', l.no, `Dòng ${l.no}: gọi API AI thẳng từ trình duyệt làm lộ khóa. Gọi qua route phía máy chủ.`);
+      add('bien-cong-khai-bi-mat', 'chan', l.no, L(`Dòng ${l.no}: biến tiền tố NEXT_PUBLIC_/VITE_… bị nhúng vào mã trình duyệt, không được chứa khóa bí mật. Bỏ tiền tố, chỉ đọc ở máy chủ.`, `Line ${l.no}: NEXT_PUBLIC_/VITE_… variables are bundled into browser code and must not hold secrets. Drop the prefix and read it on the server only.`));
+    if (client && /service_role|SERVICE_ROLE/.test(l.text)) add('service-role-client', 'chan', l.no, L(`Dòng ${l.no}: dùng service_role trong mã chạy ở trình duyệt, ai cũng đọc/xóa được toàn bộ dữ liệu. Chuyển truy vấn sang máy chủ hoặc dùng anon key + RLS.`, `Line ${l.no}: service_role in browser code lets anyone read or delete all data. Move the query to the server or use the anon key + RLS.`));
+    if (/dangerouslyAllowBrowser\s*:\s*true/.test(l.text)) add('ai-key-trinh-duyet', 'chan', l.no, L(`Dòng ${l.no}: gọi API AI thẳng từ trình duyệt làm lộ khóa. Gọi qua route phía máy chủ.`, `Line ${l.no}: calling the AI API from the browser leaks the key. Call it through a server route.`));
   }
   // 3) RLS / policy mở. Nguồn: tài liệu Supabase RLS; CVE-2025-48757 (170 app Lovable lộ dữ liệu vì thiếu RLS).
   if (isSql(rel)) {
@@ -440,70 +462,70 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
     const stmtAt = (no) => { let a = no - 1; while (a > 0 && a > no - 12 && !/create\s+policy/i.test(curLines[a])) a--; let b = no - 1; while (b < curLines.length - 1 && b < no + 12 && !/;/.test(curLines[b])) b++; return curLines.slice(Math.max(0, a), b + 1).join(' '); };
     const supabase = Object.keys(info?.deps || {}).some((d) => /^@supabase\//.test(d) || d === 'supabase') || /(^|\/)supabase\//i.test(rel) || exists(path.join(root || '.', 'supabase'));
     for (const l of lines) {
-      if (/disable\s+row\s+level\s+security/i.test(l.text)) add('tat-rls', 'chan', l.no, `Dòng ${l.no} tắt RLS: bảng sẽ mở cho mọi người có anon key. Giữ RLS, thêm policy đúng thao tác theo auth.uid().`);
+      if (/disable\s+row\s+level\s+security/i.test(l.text)) add('tat-rls', 'chan', l.no, L(`Dòng ${l.no} tắt RLS: bảng sẽ mở cho mọi người có anon key. Giữ RLS, thêm policy đúng thao tác theo auth.uid().`, `Line ${l.no} disables RLS: the table opens up to anyone with the anon key. Keep RLS on and add per-operation policies on auth.uid().`));
       // Policy chỉ cho ĐỌC công khai (for select using (true)) là cách làm đúng cho dữ liệu công khai như bảng giá, sản phẩm.
-      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text) && !/\bfor\s+select\b/i.test(stmtAt(l.no))) add('policy-mo', 'canh_bao', l.no, `Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`);
-      if (/grant\s+all\s+on\b[^;]*\bto\s+(anon|public)\b/i.test(l.text)) add('grant-anon', 'canh_bao', l.no, `Dòng ${l.no}: cấp mọi quyền cho anon/public.`);
+      if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text) && !/\bfor\s+select\b/i.test(stmtAt(l.no))) add('policy-mo', 'canh_bao', l.no, L(`Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`, `Line ${l.no}: a (true) policy lets everyone read/write. Restrict it by auth.uid() unless the data is truly public.`));
+      if (/grant\s+all\s+on\b[^;]*\bto\s+(anon|public)\b/i.test(l.text)) add('grant-anon', 'canh_bao', l.no, L(`Dòng ${l.no}: cấp mọi quyền cho anon/public.`, `Line ${l.no}: grants every privilege to anon/public.`));
     }
     const created = [...cur.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?(\w+)"?/gi)].map((m) => m[1]);
     if (supabase) for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
-      add('bang-chua-rls', 'canh_bao', 0, `Bảng ${t} mới tạo chưa bật RLS. Thêm: alter table ${t} enable row level security; và policy theo auth.uid().`);
+      add('bang-chua-rls', 'canh_bao', 0, L(`Bảng ${t} mới tạo chưa bật RLS. Thêm: alter table ${t} enable row level security; và policy theo auth.uid().`, `New table ${t} has no RLS. Add: alter table ${t} enable row level security; plus policies on auth.uid().`));
   }
   // 4) Gỡ lớp bảo vệ có sẵn (kiểm chữ ký, kiểm đăng nhập, RLS).
   if (base) for (const [re, what] of PROTECT_TOKENS) {
     const before = countRe(re, base), after = countRe(re, cur);
-    if (before > 0 && after < before) add('go-bao-ve', 'canh_bao', 0, `Bản sửa bỏ bớt ${what} trong ${rel} (${before} → ${after}). Nếu không cố ý, giữ lại; sửa nguyên nhân thay vì gỡ lớp bảo vệ.`);
+    if (before > 0 && after < before) add('go-bao-ve', 'canh_bao', 0, L(`Bản sửa bỏ bớt ${what} trong ${rel} (${before} → ${after}). Nếu không cố ý, giữ lại; sửa nguyên nhân thay vì gỡ lớp bảo vệ.`, `This edit removes ${what} in ${rel} (${before} → ${after}). Unless intended, keep them; fix the cause instead of removing the protection.`));
   }
   // 5) Mẫu không an toàn hay gặp. Nguồn: OWASP (SQL injection, XSS), Veracode 2025.
   for (const l of lines) {
     const t = l.text;
     if (/\b(query|execute|queryRawUnsafe|executeRawUnsafe|exec)\s*\(\s*`[^`]*\b(SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(t) || /\b(query|execute)\s*\(\s*['"][^'"]*\b(SELECT|INSERT|UPDATE|DELETE)\b[^'"]*['"]\s*\+/i.test(t))
-      add('sql-noi-chuoi', 'canh_bao', l.no, `Dòng ${l.no}: ghép dữ liệu vào câu SQL (dễ bị SQL injection). Dùng tham số ($1, ?) hoặc query builder.`);
-    if (/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*(?!DOMPurify|sanitize|purify)/.test(t)) add('xss-html', 'canh_bao', l.no, `Dòng ${l.no}: chèn HTML thô. Nếu nội dung đến từ người dùng, làm sạch (DOMPurify) trước.`);
-    if (/rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0/.test(t)) add('tat-tls', 'canh_bao', l.no, `Dòng ${l.no} tắt kiểm chứng chỉ TLS. Sửa chứng chỉ/URL thay vì tắt.`);
-    if (/\b(eval|new Function)\s*\(\s*(?!['"`])/.test(t)) add('eval', 'canh_bao', l.no, `Dòng ${l.no}: eval/new Function với dữ liệu động.`);
-    if (/constructEvent\s*\(\s*JSON\.stringify/.test(t)) add('webhook-body', 'canh_bao', l.no, `Dòng ${l.no}: chữ ký webhook phải kiểm trên body gốc (req.text()/raw body), không phải JSON.stringify lại.`);
+      add('sql-noi-chuoi', 'canh_bao', l.no, L(`Dòng ${l.no}: ghép dữ liệu vào câu SQL (dễ bị SQL injection). Dùng tham số ($1, ?) hoặc query builder.`, `Line ${l.no}: values concatenated into SQL (SQL injection risk). Use parameters ($1, ?) or a query builder.`));
+    if (/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*(?!DOMPurify|sanitize|purify)/.test(t)) add('xss-html', 'canh_bao', l.no, L(`Dòng ${l.no}: chèn HTML thô. Nếu nội dung đến từ người dùng, làm sạch (DOMPurify) trước.`, `Line ${l.no}: raw HTML injection. If the content comes from users, sanitize it (DOMPurify) first.`));
+    if (/rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0/.test(t)) add('tat-tls', 'canh_bao', l.no, L(`Dòng ${l.no} tắt kiểm chứng chỉ TLS. Sửa chứng chỉ/URL thay vì tắt.`, `Line ${l.no} disables TLS certificate checks. Fix the certificate/URL instead.`));
+    if (/\b(eval|new Function)\s*\(\s*(?!['"`])/.test(t)) add('eval', 'canh_bao', l.no, L(`Dòng ${l.no}: eval/new Function với dữ liệu động.`, `Line ${l.no}: eval/new Function on dynamic data.`));
+    if (/constructEvent\s*\(\s*JSON\.stringify/.test(t)) add('webhook-body', 'canh_bao', l.no, L(`Dòng ${l.no}: chữ ký webhook phải kiểm trên body gốc (req.text()/raw body), không phải JSON.stringify lại.`, `Line ${l.no}: verify the webhook signature on the raw body (req.text()/raw body), not on re-stringified JSON.`));
   }
   if (/credentials\s*:\s*true/.test(cur) && /origin\s*:\s*(['"]\*['"]|true)/.test(cur) && lines.some((l) => /credentials|origin/.test(l.text)))
-    add('cors-mo', 'canh_bao', 0, `${rel}: CORS cho mọi origin kèm cookie. Liệt kê đúng domain được phép.`);
+    add('cors-mo', 'canh_bao', 0, L(`${rel}: CORS cho mọi origin kèm cookie. Liệt kê đúng domain được phép.`, `${rel}: CORS allows any origin with cookies. List the allowed domains explicitly.`));
 
   // 6) Sửa ẩu: test, @ts-ignore, any, catch rỗng, đổi chữ ký hàm đang được dùng.
   if (isTest(rel)) {
-    if (lines.some((l) => /\b(it|test|describe)\.(skip|only)\s*\(|\bx(it|describe)\s*\(/.test(l.text))) add('skip-test', 'canh_bao', 0, `${rel}: thêm .skip/.only làm bỏ qua test. Sửa mã cho test qua thay vì bỏ test.`);
+    if (lines.some((l) => /\b(it|test|describe)\.(skip|only)\s*\(|\bx(it|describe)\s*\(/.test(l.text))) add('skip-test', 'canh_bao', 0, L(`${rel}: thêm .skip/.only làm bỏ qua test. Sửa mã cho test qua thay vì bỏ test.`, `${rel}: .skip/.only added, tests get skipped. Fix the code so the tests pass instead.`));
     const bA = countRe(/\b(expect|assert)\s*[.(]/g, base), cA = countRe(/\b(expect|assert)\s*[.(]/g, cur);
-    if (base && bA - cA >= 2) add('bot-assert', 'canh_bao', 0, `${rel}: bớt ${bA - cA} kiểm tra (expect/assert). Nếu test đúng yêu cầu, sửa mã chứ không sửa test.`);
+    if (base && bA - cA >= 2) add('bot-assert', 'canh_bao', 0, L(`${rel}: bớt ${bA - cA} kiểm tra (expect/assert). Nếu test đúng yêu cầu, sửa mã chứ không sửa test.`, `${rel}: ${bA - cA} assertions (expect/assert) removed. If the test matches the requirement, fix the code, not the test.`));
     // Đổi giá trị mong đợi (cùng số kiểm tra nhưng nội dung khác): kiểu "sửa test cho xanh" hay gặp nhất.
     else if (base) {
       const asserts = (src) => String(src).split('\n').map((x) => x.trim()).filter((x) => /\b(expect|assert)\s*[.(]/.test(x));
       const now = new Set(asserts(cur));
       const changed = asserts(base).filter((x) => !now.has(x)).length;
-      if (changed && bA - cA < 2) add('sua-mong-doi', 'canh_bao', 0, `${rel}: đổi ${changed} dòng kiểm tra (giá trị mong đợi) trong test. Nếu test đúng yêu cầu thì sửa mã cho test qua; chỉ sửa test khi chính test sai, và nói rõ lý do với người dùng.`);
+      if (changed && bA - cA < 2) add('sua-mong-doi', 'canh_bao', 0, L(`${rel}: đổi ${changed} dòng kiểm tra (giá trị mong đợi) trong test. Nếu test đúng yêu cầu thì sửa mã cho test qua; chỉ sửa test khi chính test sai, và nói rõ lý do với người dùng.`, `${rel}: ${changed} assertion lines (expected values) changed. If the test matches the requirement, fix the code; only change a test when the test itself is wrong, and tell the user why.`));
     }
   } else if (!GENERATED.test(rel) && !isConfigFile(rel)) {
     const ign = lines.filter((l) => /@ts-(ignore|nocheck)|eslint-disable(?!-next-line\s+no-console)/.test(l.text)).length;
     const anyN = lines.filter((l) => /(:\s*any\b|\bas\s+any\b)/.test(l.text)).length;
     const tsIgn = lines.filter((l) => /@ts-(ignore|nocheck)/.test(l.text)).length;
-    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, tsIgn ? `${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.` : `${rel}: thêm ${ign} chỗ eslint-disable. Sửa đúng điều lint báo thay vì tắt luật (nếu buộc phải tắt, ghi lý do ngay cạnh).`);
-    if (anyN >= 3) add('any', 'nhac', 0, `${rel}: thêm ${anyN} chỗ kiểu any. Khai kiểu thật để TypeScript bắt lỗi giúp.`);
-    for (const l of lines) if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l.text)) { add('catch-rong', 'nhac', l.no, `Dòng ${l.no}: catch rỗng nuốt lỗi. Ít nhất ghi log hoặc báo người dùng.`); break; }
+    if (ign >= 1) add('ts-ignore', ign >= 3 ? 'canh_bao' : 'nhac', 0, tsIgn ? L(`${rel}: thêm ${ign} chỗ @ts-ignore/eslint-disable. Sửa kiểu cho đúng thay vì tắt kiểm tra.`, `${rel}: ${ign} @ts-ignore/eslint-disable added. Fix the types instead of switching checks off.`) : L(`${rel}: thêm ${ign} chỗ eslint-disable. Sửa đúng điều lint báo thay vì tắt luật (nếu buộc phải tắt, ghi lý do ngay cạnh).`, `${rel}: ${ign} eslint-disable added. Fix what the linter reports instead of disabling the rule (if you must, write the reason next to it).`));
+    if (anyN >= 3) add('any', 'nhac', 0, L(`${rel}: thêm ${anyN} chỗ kiểu any. Khai kiểu thật để TypeScript bắt lỗi giúp.`, `${rel}: ${anyN} any types added. Declare real types so TypeScript can catch bugs.`));
+    for (const l of lines) if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(l.text)) { add('catch-rong', 'nhac', l.no, L(`Dòng ${l.no}: catch rỗng nuốt lỗi. Ít nhất ghi log hoặc báo người dùng.`, `Line ${l.no}: empty catch swallows errors. At least log it or tell the user.`)); break; }
     if (base && CODE_EXT.test(rel)) {
       const b = exportedSigs(base), c = exportedSigs(cur);
       for (const [name, sig] of b) if (c.has(name) && c.get(name) !== sig) {
         const n = importersOf(root, name, rel);
-        if (n > 0) add('doi-chu-ky', 'canh_bao', 0, `Đổi chữ ký hàm ${name} (${clip(sig, 60)} → ${clip(c.get(name), 60)}) trong khi ${n} tệp khác đang dùng. Giữ nguyên kiểu trả về/tham số, hoặc sửa hết nơi gọi.`);
+        if (n > 0) add('doi-chu-ky', 'canh_bao', 0, L(`Đổi chữ ký hàm ${name} (${clip(sig, 60)} → ${clip(c.get(name), 60)}) trong khi ${n} tệp khác đang dùng. Giữ nguyên kiểu trả về/tham số, hoặc sửa hết nơi gọi.`, `Signature of ${name} changed (${clip(sig, 60)} → ${clip(c.get(name), 60)}) while ${n} other files use it. Keep the parameters/return type, or update every caller.`));
       }
     }
   }
   // 7) Tệp phình to.
   const n = cur.split('\n').length;
-  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && !GENERATED.test(rel) && !isTest(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, `${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`);
+  if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && !GENERATED.test(rel) && !isTest(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, L(`${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`, `${rel} is ${n} lines long. When done, split it by feature so the AI reads less and breaks less.`));
   // 8) Tệp mới trùng tên tệp có sẵn (Button2.tsx, button-copy.tsx…).
   if (!base && CODE_EXT.test(rel)) {
     const m = path.basename(rel).match(/^(.+?)([-_ ]?(copy|new|moi|v?\d+|old|backup|2))\.[^.]+$/i);
     if (m) {
       const stem = m[1].toLowerCase();
       const twin = listFiles(root, { max: 3000, ext: CODE_EXT }).find((r) => r !== rel && path.basename(r).replace(/\.[^.]+$/, '').toLowerCase() === stem);
-      if (twin) add('tep-ban-sao', 'canh_bao', 0, `${rel} trông như bản sao của ${twin}. Sửa tệp có sẵn thay vì tạo bản mới.`);
+      if (twin) add('tep-ban-sao', 'canh_bao', 0, L(`${rel} trông như bản sao của ${twin}. Sửa tệp có sẵn thay vì tạo bản mới.`, `${rel} looks like a copy of ${twin}. Edit the existing file instead of creating a new one.`));
     }
   }
   // 9) API lỗi thời theo phiên bản đang cài.
@@ -519,56 +541,56 @@ export function checkDeprecated(rel, cur, lines, info) {
   if (!info) return out;
   const v = info.version;
   const hit = (re) => lines.find((l) => re.test(l.text));
-  const add = (id, l, msg) => out.push({ id, sev: 'canh_bao', line: l?.no || 0, msg: `${l ? `Dòng ${l.no}: ` : ''}${msg}` });
+  const add = (id, l, msg) => out.push({ id, sev: 'canh_bao', line: l?.no || 0, msg: `${l ? L(`Dòng ${l.no}: `, `Line ${l.no}: `) : ''}${msg}` });
   const next = v('next');
   if (atLeast(next, 13) && inAppDir(rel)) {
     // Nguồn: Next.js docs "Migrating from Pages to App Router".
     let l;
-    if ((l = hit(/from\s+['"]next\/router['"]/))) add('next-router', l, 'App Router dùng next/navigation (useRouter, usePathname, useSearchParams), không dùng next/router.');
-    if ((l = hit(/from\s+['"]next\/head['"]/))) add('next-head', l, 'App Router dùng export metadata / generateMetadata thay cho next/head.');
-    if ((l = hit(/export\s+(async\s+)?function\s+(getServerSideProps|getStaticProps|getStaticPaths)\b/))) add('next-gssp', l, 'App Router không chạy getServerSideProps/getStaticProps: lấy dữ liệu trực tiếp trong Server Component.');
+    if ((l = hit(/from\s+['"]next\/router['"]/))) add('next-router', l, L('App Router dùng next/navigation (useRouter, usePathname, useSearchParams), không dùng next/router.', 'App Router uses next/navigation (useRouter, usePathname, useSearchParams), not next/router.'));
+    if ((l = hit(/from\s+['"]next\/head['"]/))) add('next-head', l, L('App Router dùng export metadata / generateMetadata thay cho next/head.', 'App Router uses export metadata / generateMetadata instead of next/head.'));
+    if ((l = hit(/export\s+(async\s+)?function\s+(getServerSideProps|getStaticProps|getStaticPaths)\b/))) add('next-gssp', l, L('App Router không chạy getServerSideProps/getStaticProps: lấy dữ liệu trực tiếp trong Server Component.', 'App Router never runs getServerSideProps/getStaticProps: fetch data directly in a Server Component.'));
   }
   if (atLeast(next, 15)) {
     // Nguồn: Next.js 15 release notes, "Async Request APIs".
     let l;
-    if (ROUTE_FILE.test(rel) && (l = hit(/\b(params|searchParams)\s*:\s*\{\s*[\w$]+\s*[?:]/))) add('next15-params', l, `Next ${next.raw}: params/searchParams là Promise. Khai kiểu Promise<{...}> và dùng await.`);
-    if ((l = hit(/(?<!await\s)(?<!await\s\()\b(cookies|headers|draftMode)\(\)\.(get|set|has|getAll|delete)\b/))) add('next15-cookies', l, `Next ${next.raw}: cookies()/headers() là hàm async, dùng (await cookies()).get(...).`);
+    if (ROUTE_FILE.test(rel) && (l = hit(/\b(params|searchParams)\s*:\s*\{\s*[\w$]+\s*[?:]/))) add('next15-params', l, L(`Next ${next.raw}: params/searchParams là Promise. Khai kiểu Promise<{...}> và dùng await.`, `Next ${next.raw}: params/searchParams are Promises. Type them as Promise<{...}> and await them.`));
+    if ((l = hit(/(?<!await\s)(?<!await\s\()\b(cookies|headers|draftMode)\(\)\.(get|set|has|getAll|delete)\b/))) add('next15-cookies', l, L(`Next ${next.raw}: cookies()/headers() là hàm async, dùng (await cookies()).get(...).`, `Next ${next.raw}: cookies()/headers() are async, use (await cookies()).get(...).`));
   }
   if (atLeast(v('tailwindcss'), 4) && /\.(css|scss)$/.test(rel)) {
     // Nguồn: Tailwind CSS v4 upgrade guide.
     const l = hit(/@tailwind\s+(base|components|utilities)/);
-    if (l) add('tailwind4', l, 'Tailwind v4: thay các dòng @tailwind bằng @import "tailwindcss";');
+    if (l) add('tailwind4', l, L('Tailwind v4: thay các dòng @tailwind bằng @import "tailwindcss";', 'Tailwind v4: replace the @tailwind lines with @import "tailwindcss";'));
   }
   {
     // Nguồn: Supabase docs — auth-helpers đã ngừng, chuyển sang @supabase/ssr.
     const l = hit(/from\s+['"]@supabase\/auth-helpers-(nextjs|react|sveltekit|remix)['"]/);
-    if (l) add('supabase-auth-helpers', l, 'Gói @supabase/auth-helpers đã ngừng phát triển; dùng @supabase/ssr (createServerClient / createBrowserClient).');
+    if (l) add('supabase-auth-helpers', l, L('Gói @supabase/auth-helpers đã ngừng phát triển; dùng @supabase/ssr (createServerClient / createBrowserClient).', '@supabase/auth-helpers is deprecated; use @supabase/ssr (createServerClient / createBrowserClient).'));
   }
   if (atLeast(v('@supabase/supabase-js'), 2)) {
     // Nguồn: Supabase JS v2 migration guide.
     const l = hit(/\.auth\.(session|user)\(\)|\.auth\.signIn\(/);
-    if (l) add('supabase-v2', l, 'supabase-js v2: dùng auth.getSession()/auth.getUser(), signInWithPassword/signInWithOAuth.');
+    if (l) add('supabase-v2', l, L('supabase-js v2: dùng auth.getSession()/auth.getUser(), signInWithPassword/signInWithOAuth.', 'supabase-js v2: use auth.getSession()/auth.getUser(), signInWithPassword/signInWithOAuth.'));
   }
   if (atLeast(v('react-dom') || v('react'), 19)) {
     // Nguồn: React 19 upgrade guide (ReactDOM.render, hydrate đã bị gỡ).
     const l = hit(/\bReactDOM\.(render|hydrate)\s*\(|\bimport\s*\{[^}]*\b(render|hydrate)\b[^}]*\}\s*from\s*['"]react-dom['"]/);
-    if (l) add('react19-render', l, 'React 19 đã gỡ ReactDOM.render/hydrate: dùng createRoot/hydrateRoot từ react-dom/client.');
+    if (l) add('react19-render', l, L('React 19 đã gỡ ReactDOM.render/hydrate: dùng createRoot/hydrateRoot từ react-dom/client.', 'React 19 removed ReactDOM.render/hydrate: use createRoot/hydrateRoot from react-dom/client.'));
   }
   if (atLeast(v('openai'), 4)) {
     // Nguồn: openai-node v4 migration guide.
     const l = hit(/new\s+(Configuration|OpenAIApi)\s*\(|\.createCompletion\s*\(|\.createChatCompletion\s*\(/);
-    if (l) add('openai4', l, 'openai v4+: dùng const client = new OpenAI() và client.chat.completions.create(...).');
+    if (l) add('openai4', l, L('openai v4+: dùng const client = new OpenAI() và client.chat.completions.create(...).', 'openai v4+: use const client = new OpenAI() and client.chat.completions.create(...).'));
   }
   if (atLeast(v('express'), 5)) {
     // Nguồn: Express 5 migration guide.
     let l;
-    if ((l = hit(/\bapp\.del\s*\(|\breq\.param\s*\(/))) add('express5', l, 'Express 5 đã gỡ app.del()/req.param(): dùng app.delete() và req.params/req.query/req.body.');
-    if ((l = hit(/\.(get|use|all|post|put|delete)\s*\(\s*['"]\*['"]/))) add('express5-wildcard', l, "Express 5: ký tự '*' trong đường dẫn phải có tên, ví dụ '/*splat'.");
+    if ((l = hit(/\bapp\.del\s*\(|\breq\.param\s*\(/))) add('express5', l, L('Express 5 đã gỡ app.del()/req.param(): dùng app.delete() và req.params/req.query/req.body.', 'Express 5 removed app.del()/req.param(): use app.delete() and req.params/req.query/req.body.'));
+    if ((l = hit(/\.(get|use|all|post|put|delete)\s*\(\s*['"]\*['"]/))) add('express5-wildcard', l, L("Express 5: ký tự '*' trong đường dẫn phải có tên, ví dụ '/*splat'.", "Express 5: a '*' in a route path needs a name, e.g. '/*splat'."));
   }
   if (atLeast(v('mongoose'), 7)) {
     // Nguồn: Mongoose 7 migration guide (bỏ callback).
     const l = hit(/\.(find|findOne|findById|save|updateOne|deleteOne|create|exec)\([^)]*function\s*\(\s*err/);
-    if (l) add('mongoose7', l, 'Mongoose 7+ bỏ callback: dùng await.');
+    if (l) add('mongoose7', l, L('Mongoose 7+ bỏ callback: dùng await.', 'Mongoose 7+ dropped callbacks: use await.'));
   }
   return out;
 }
@@ -578,8 +600,8 @@ export function checkDeprecated(rel, cur, lines, info) {
 const impactScript = /\.(?:[cm]?[jt]sx?)$/i;
 const impactLeaf = /\.json$/i;
 const impactExtensions = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.mts', '.cts', '.json'];
-const impactBudget = 'Đã đạt giới hạn đọc đồ thị phụ thuộc. Chạy lại hợp đồng để kiểm chứng.';
-const impactResolution = 'Có phụ thuộc động, bí danh hoặc tệp chưa đọc được. Chạy lại hợp đồng để kiểm chứng.';
+const impactBudget = L('Đã đạt giới hạn đọc đồ thị phụ thuộc. Chạy lại hợp đồng để kiểm chứng.', 'Dependency graph read limit reached. Re-run the contracts to verify.');
+const impactResolution = L('Có phụ thuộc động, bí danh hoặc tệp chưa đọc được. Chạy lại hợp đồng để kiểm chứng.', 'Dynamic imports, aliases or unreadable files found. Re-run the contracts to verify.');
 
 function impactTarget(root, from, spec) {
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
@@ -658,8 +680,8 @@ export const proofChecks = Object.freeze({
   record: Object.freeze(['own-record', 'other-view-isolated', 'other-owner-can-read', 'unknown-id']),
 });
 const proofGuide = {
-  price: 'Nối quote({catalog,items}) vào hàm tính tổng thực của dự án. Giữ đúng giá danh mục khi đổi giá hiển thị, đổi đúng số tiền khi đổi số lượng.',
-  record: 'Nối readRecord({records,viewerId,id}) vào hàm đọc thực. Chủ thấy đúng bản ghi và người dùng khác nhận null trên cùng fixture.',
+  price: L('Nối quote({catalog,items}) vào hàm tính tổng thực của dự án. Giữ đúng giá danh mục khi đổi giá hiển thị, đổi đúng số tiền khi đổi số lượng.', 'Wire quote({catalog,items}) to the project\'s real total function. Catalog prices must hold when displayed prices change, and totals must follow quantities.'),
+  record: L('Nối readRecord({records,viewerId,id}) vào hàm đọc thực. Chủ thấy đúng bản ghi và người dùng khác nhận null trên cùng fixture.', 'Wire readRecord({records,viewerId,id}) to the real read function. The owner sees the record and other users get null on the same fixture.'),
 };
 const safeProofPath = (p) => typeof p === 'string' && !!p && !path.isAbsolute(p) && !/[\\:\x00-\x1f]/.test(p) && !p.split('/').some((part) => part === '..' || part === '.');
 function insideProofRoot(root, file) {
@@ -672,7 +694,7 @@ function parseProofConfig(raw) {
     !Object.hasOwn(proofChecks, r?.kind) || !safeProofPath(r.adapter) || !/\.[cm]?js$/.test(r.adapter)
     || (r.tests !== undefined && (!Array.isArray(r.tests) || r.tests.some((p) => !safeProofPath(p) || p.endsWith('/'))))
     || !Array.isArray(r.paths) || !r.paths.length || r.paths.some((p) => !safeProofPath(p) || matchProofPath(r.adapter, p))))
-    throw new Error('Cấu hình proofs.json cần kind, paths và adapter JS hợp lệ.');
+    throw new Error(L('Cấu hình proofs.json cần kind, paths và adapter JS hợp lệ.', 'proofs.json needs a valid kind, paths and JS adapter.'));
   return doc.rules;
 }
 const matchProofPath = (rel, p) => rel === p || (p.endsWith('/') && rel.startsWith(p));
@@ -705,7 +727,7 @@ const proofEnvError = /ERR_ACCESS_DENIED|has been restricted|ECONNREFUSED|ENOTFO
 function proofError(e) {
   let msg = String(e?.message ?? e ?? 'error').split('\n')[0].replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'error';
   msg = msg.replace(/:\/\/[^\s/@]+@/g, '://***@');
-  if (credentialKind(msg)) msg = 'thông báo lỗi có dấu hiệu chứa khóa, đã ẩn';
+  if (credentialKind(msg)) msg = L('thông báo lỗi có dấu hiệu chứa khóa, đã ẩn', 'error message looked like it contained a key, hidden');
   return msg.length > 160 ? msg.slice(0, 159) + '…' : msg;
 }
 export async function runProofWorker(kind, adapter, seed) {
@@ -749,13 +771,13 @@ function executeProof(root, rule, seed, timeout) {
   const ids = proofChecks[rule.kind];
   try {
     if (!insideProofRoot(root, rule.adapter) || !fs.statSync(path.join(root, rule.adapter)).isFile()) throw new Error();
-  } catch { return { status: 'unmeasured', reason: 'Adapter không sẵn sàng trong dự án.' }; }
-  if (timeout < 1) return { status: 'unmeasured', reason: 'Đã hết thời gian nghiệm thu.' };
+  } catch { return { status: 'unmeasured', reason: L('Adapter không sẵn sàng trong dự án.', 'Adapter is not available in the project.') }; }
+  if (timeout < 1) return { status: 'unmeasured', reason: L('Đã hết thời gian nghiệm thu.', 'Out of time for the done check.') };
   // Do not forward API keys or Node preload flags to the adapter process.
   const env = { CI: '1', NODE_ENV: 'test' };
   if (process.platform === 'win32' && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const permission = ['--permission', '--experimental-permission'].find((f) => process.allowedNodeEnvironmentFlags.has(f));
-  if (!permission) return { status: 'unmeasured', reason: 'Cần Node có chế độ permission (khuyến nghị 22.13+).' };
+  if (!permission) return { status: 'unmeasured', reason: L('Cần Node có chế độ permission (khuyến nghị 22.13+).', 'Needs a Node version with the permission model (22.13+ recommended).') };
   // macOS: /tmp, /var là liên kết tới /private/...; cho đọc cả đường dẫn gốc lẫn đường dẫn thật để module tải được.
   const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
   const reads = [...new Set([path.resolve(root), real(root), SELF, real(SELF)])].map((p) => '--allow-fs-read=' + p);
@@ -772,10 +794,10 @@ function executeProof(root, rule, seed, timeout) {
     const envOnly = report.checks.every((c) => typeof c.error === 'string' && c.env === true);
     if ((passed ? 0 : envOnly ? 3 : 1) !== r.status) throw new Error();
     const checks = report.checks.map(({ id, passed, error }) => ({ id, passed, ...(typeof error === 'string' && { error: clip(error, 160) }) }));
-    if (r.status === 3) return { status: 'unmeasured', checks, seed, reason: 'Hàm ném lỗi môi trường ở mọi phép kiểm (' + checks[0].error + '). Adapter cần dữ liệu giả trong bộ nhớ: guard không truyền biến môi trường, không ghi tệp và không dùng database thật.' };
+    if (r.status === 3) return { status: 'unmeasured', checks, seed, reason: L('Hàm ném lỗi môi trường ở mọi phép kiểm (' + checks[0].error + '). Adapter cần dữ liệu giả trong bộ nhớ: guard không truyền biến môi trường, không ghi tệp và không dùng database thật.', 'The function threw an environment error on every check (' + checks[0].error + '). The adapter needs in-memory fake data: the guard passes no environment variables, writes no files and uses no real database.') };
     return { status: passed ? 'passed' : 'failed', checks, seed };
   } catch {
-    return { status: 'unmeasured', reason: r.error?.code === 'ETIMEDOUT' ? 'Adapter hết thời gian.' : 'Adapter chưa trả đủ phép kiểm. Kiểm tra export và môi trường chạy.' };
+    return { status: 'unmeasured', reason: r.error?.code === 'ETIMEDOUT' ? L('Adapter hết thời gian.', 'Adapter timed out.') : L('Adapter chưa trả đủ phép kiểm. Kiểm tra export và môi trường chạy.', 'Adapter did not return every check. Check its exports and runtime.') };
   }
 }
 
@@ -804,12 +826,12 @@ export function proofLockedPaths(root) {
 }
 export function approveProofs(root) {
   const file = path.join(root, proofFile);
-  if (!exists(file)) throw new Error('Chưa có .123456/proofs.json để duyệt.');
+  if (!exists(file)) throw new Error(L('Chưa có .123456/proofs.json để duyệt.', 'No .123456/proofs.json to approve.'));
   const rules = parseProofConfig(readText(file, 100_000));
   const files = {};
   for (const rel of proofLockTargets(rules)) {
     const digest = proofDigest(root, rel);
-    if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Không đọc được ' + rel + ' (' + digest + ').');
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error(L('Không đọc được ', 'Cannot read ') + rel + ' (' + digest + ').');
     files[rel] = digest;
   }
   const lock = { version: 1, approved_at: new Date().toISOString(), files };
@@ -846,28 +868,28 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
   const prefix = (git(root, ['rev-parse', '--show-prefix']) || '').trimEnd();
   try {
     if (exists(file)) {
-      if (!insideProofRoot(root, proofFile)) return unmeasured('proofs.json phải nằm trong dự án.');
+      if (!insideProofRoot(root, proofFile)) return unmeasured(L('proofs.json phải nằm trong dự án.', 'proofs.json must be inside the project.'));
       const current = readText(file, 100_000);
       if (ci && current !== git(root, ['show', 'HEAD:' + prefix + proofFile]))
-        return unmeasured('CI cần .123456/proofs.json đã commit và khớp với checkout.', { integrity: true });
+        return unmeasured(L('CI cần .123456/proofs.json đã commit và khớp với checkout.', 'CI needs .123456/proofs.json committed and matching the checkout.'), { integrity: true });
       rules = parseProofConfig(current);
     }
     const old = git(root, ['show', ref + ':' + prefix + proofFile]);
     if (old !== null) previousRules = parseProofConfig(old);
-  } catch { return unmeasured('Kiểm tra .123456/proofs.json. Mỗi rule cần kind, paths và tệp adapter JS riêng ngoài paths.', { review: true }); }
-  try { lock = readProofLock(root); } catch { return unmeasured('Tệp khóa ' + proofLockFile + ' hỏng. Chủ dự án chạy lại node .123456/guard.mjs proof approve.', { integrity: true }); }
+  } catch { return unmeasured(L('Kiểm tra .123456/proofs.json. Mỗi rule cần kind, paths và tệp adapter JS riêng ngoài paths.', 'Check .123456/proofs.json. Each rule needs kind, paths and its own JS adapter file outside paths.'), { review: true }); }
+  try { lock = readProofLock(root); } catch { return unmeasured(L('Tệp khóa ' + proofLockFile + ' hỏng. Chủ dự án chạy lại node .123456/guard.mjs proof approve.', 'Lock file ' + proofLockFile + ' is broken. The project owner re-runs node .123456/guard.mjs proof approve.'), { integrity: true }); }
   if (lock) {
     if (ci && readText(path.join(root, proofLockFile), 200_000) !== git(root, ['show', 'HEAD:' + prefix + proofLockFile]))
-      return unmeasured('CI cần ' + proofLockFile + ' đã commit và khớp với checkout.', { integrity: true });
+      return unmeasured(L('CI cần ' + proofLockFile + ' đã commit và khớp với checkout.', 'CI needs ' + proofLockFile + ' committed and matching the checkout.'), { integrity: true });
     const changedGrader = proofLockDiff(root, rules, lock);
-    if (changedGrader.length) return { ...unmeasured('Bộ chấm khác bản chủ dự án đã duyệt: ' + changedGrader.join(', ') + '. Hoàn lại các tệp này, hoặc để chủ dự án xem lại rồi tự chạy node .123456/guard.mjs proof approve.', { integrity: true }), grader_changed: changedGrader };
+    if (changedGrader.length) return { ...unmeasured(L('Bộ chấm khác bản chủ dự án đã duyệt: ' + changedGrader.join(', ') + '. Hoàn lại các tệp này, hoặc để chủ dự án xem lại rồi tự chạy node .123456/guard.mjs proof approve.', 'The grader differs from what the owner approved: ' + changedGrader.join(', ') + '. Restore these files, or let the owner review them and run node .123456/guard.mjs proof approve.'), { integrity: true }), grader_changed: changedGrader };
   } else if (previousRules.some((before) => !rules.some((now) => now.kind === before.kind && now.adapter === before.adapter && before.paths.every((p) => now.paths.includes(p)) && (before.tests || []).every((p) => (now.tests || []).includes(p))))) {
-    return unmeasured('Đã bỏ hoặc đổi phạm vi một phép kiểm có sẵn. Duyệt thay đổi hợp đồng trước khi dùng làm mốc mới.', { review: true });
+    return unmeasured(L('Đã bỏ hoặc đổi phạm vi một phép kiểm có sẵn. Duyệt thay đổi hợp đồng trước khi dùng làm mốc mới.', 'An existing check was removed or re-scoped. Approve the contract change before using it as the new baseline.'), { review: true });
   }
   const changes = proofPaths(root, ref, ci);
-  if (changes === null && (ci || (!touched.length && !all))) return unmeasured('Thiếu mốc Git để xác định vùng thay đổi. Dùng proof --all để chạy mọi hợp đồng đã khai báo.', { review: true });
+  if (changes === null && (ci || (!touched.length && !all))) return unmeasured(L('Thiếu mốc Git để xác định vùng thay đổi. Dùng proof --all để chạy mọi hợp đồng đã khai báo.', 'No Git baseline to find what changed. Use proof --all to run every declared contract.'), { review: true });
   const changed = new Set([...(changes || []), ...touched]);
-  if (all && !rules.length) return unmeasured('Chưa có hợp đồng nào trong .123456/proofs.json.');
+  if (all && !rules.length) return unmeasured(L('Chưa có hợp đồng nào trong .123456/proofs.json.', 'No contracts in .123456/proofs.json yet.'));
   const selected = new Set();
   for (const rule of rules) {
     if (all || changed.has(proofFile) || changed.has(rule.adapter) || (rule.tests || []).some((p) => changed.has(p)) || [...changed].some((f) => rule.paths.some((p) => matchProofPath(f, p)))) selected.add(rule);
@@ -883,14 +905,14 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
   }
   const sourceCandidates = [...changed].filter((p) => safeProofPath(p) && CODE_EXT.test(p) && !isTest(p)
     && !/(^|\/)(?:node_modules|vendor|dist|build|coverage|\.next|\.nuxt|\.123456)\//.test(p));
-  if (sourceCandidates.length > 500) return unmeasured('Vượt giới hạn kiểm tra 500 tệp nguồn thay đổi. Cần thu hẹp bản thay đổi để kiểm chứng đủ.', { review: true });
+  if (sourceCandidates.length > 500) return unmeasured(L('Vượt giới hạn kiểm tra 500 tệp nguồn thay đổi. Cần thu hẹp bản thay đổi để kiểm chứng đủ.', 'More than 500 changed source files. Narrow the change set so it can be verified.'), { review: true });
   for (const rel of sourceCandidates) {
     let current = '';
     if (exists(path.join(root, rel)) && insideProofRoot(root, rel)) current = readText(path.join(root, rel)) || '';
     const before = git(root, ['show', ref + ':' + prefix + rel]) || '';
     for (const kind of new Set([...suggestedProofs(rel, current), ...suggestedProofs(rel, before)])) {
       if (!rules.some((r) => r.kind === kind && (r.paths.some((p) => matchProofPath(rel, p)) || impacts.get(r)?.affected.has(rel))))
-        suggestions.push({ kind, path: rel, reason: 'Có thể khai báo trong ' + proofFile + ' để guard kiểm bằng hành vi. ' + proofGuide[kind] });
+        suggestions.push({ kind, path: rel, reason: L('Có thể khai báo trong ' + proofFile + ' để guard kiểm bằng hành vi. ', 'Declare it in ' + proofFile + ' so the guard tests its behavior. ') + proofGuide[kind] });
     }
   }
   if (selected.size) {
@@ -903,16 +925,16 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
       const added = cur === null ? [] : addedLines(previous, cur);
       const findings = checkEdit({ root, rel, cur, base: previous, added, cfg, info });
       if (findings.some((f) => ['xoa-test', 'skip-test', 'bot-assert', 'sua-mong-doi'].includes(f.id)))
-        jobs.push({ path: rel, status: 'unmeasured', reason: 'Test nền bị xóa, bỏ qua hoặc đổi assertion. Đối chiếu với test độc lập trước khi lập mốc mới.' });
+        jobs.push({ path: rel, status: 'unmeasured', reason: L('Test nền bị xóa, bỏ qua hoặc đổi assertion. Đối chiếu với test độc lập trước khi lập mốc mới.', 'Baseline tests were deleted, skipped or had assertions changed. Compare against independent tests before setting a new baseline.') });
     }
     if (changed.has('package.json')) {
       const prior = git(root, ['show', ref + ':' + prefix + 'package.json']);
       const current = info.scripts;
       if (prior) {
         let old;
-        try { old = JSON.parse(prior).scripts || {}; } catch { return unmeasured('Không thể đọc cấu hình script tại mốc Git.', { review: true }); }
+        try { old = JSON.parse(prior).scripts || {}; } catch { return unmeasured(L('Không thể đọc cấu hình script tại mốc Git.', 'Cannot read the scripts config at the Git baseline.'), { review: true }); }
         if (['test', 'build'].some((k) => old[k] && old[k] !== current[k]))
-          jobs.push({ path: 'package.json', status: 'unmeasured', reason: 'Script test/build hiện khác mốc Git. Duyệt thay đổi lệnh nghiệm thu trước.' });
+          jobs.push({ path: 'package.json', status: 'unmeasured', reason: L('Script test/build hiện khác mốc Git. Duyệt thay đổi lệnh nghiệm thu trước.', 'test/build scripts differ from the Git baseline. Approve the check-command change first.') });
       }
     }
   }
@@ -926,16 +948,16 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
       return old !== null && changed.has(p) && old !== cur;
     });
     if (modifiedTest) {
-      jobs.push({ kind: rule.kind, path: modifiedTest, status: 'unmeasured', reason: 'Test được bảo vệ khác mốc hoặc không đọc được. Duyệt riêng trước khi lập mốc mới.' });
+      jobs.push({ kind: rule.kind, path: modifiedTest, status: 'unmeasured', reason: L('Test được bảo vệ khác mốc hoặc không đọc được. Duyệt riêng trước khi lập mốc mới.', 'A protected test differs from the baseline or cannot be read. Approve it separately before setting a new baseline.') });
       continue;
     }
     const previousAdapter = !lock && previousRules.some((r) => r.adapter === rule.adapter)
       && changed.has(rule.adapter);
     const committedAdapter = !ci || git(root, ['show', 'HEAD:' + prefix + rule.adapter]) === readText(path.join(root, rule.adapter));
     const verdict = !committedAdapter
-      ? { status: 'unmeasured', integrity: true, reason: 'Adapter CI phải khớp tệp đã commit.' }
+      ? { status: 'unmeasured', integrity: true, reason: L('Adapter CI phải khớp tệp đã commit.', 'The CI adapter must match the committed file.') }
       : previousAdapter
-      ? { status: 'unmeasured', review: true, reason: 'Adapter bằng chứng hiện khác mốc Git. Chủ dự án xem lại adapter rồi chạy node .123456/guard.mjs proof approve để khóa.' }
+      ? { status: 'unmeasured', review: true, reason: L('Adapter bằng chứng hiện khác mốc Git. Chủ dự án xem lại adapter rồi chạy node .123456/guard.mjs proof approve để khóa.', 'The proof adapter differs from the Git baseline. The owner reviews it and runs node .123456/guard.mjs proof approve to lock it.') }
       : executeProof(root, rule, seed, deadline - Date.now());
     const impact = impacts.get(rule);
     const trigger = impact?.reason || [...(impact?.affected || [])].find(rel => !rule.paths.includes(rel));
@@ -955,8 +977,8 @@ function describeProof(r, { suggestions = true } = {}) {
     const misses = j.checks?.filter((c) => !c.passed).map((c) => c.id + (c.error ? ' (' + c.error + ')' : '')).join(', ');
     return [j.kind, j.path || j.adapter, j.status, counts, j.reason || misses].filter(Boolean).join(' · ');
   });
-  if (suggestions) for (const s of r.suggestions || []) lines.push('gợi ý · ' + s.kind + ' · ' + s.path + ' · ' + s.reason);
-  if (r.locked === false) lines.push('Bộ chấm chưa khóa: chủ dự án chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.');
+  if (suggestions) for (const s of r.suggestions || []) lines.push(L('gợi ý · ', 'tip · ') + s.kind + ' · ' + s.path + ' · ' + s.reason);
+  if (r.locked === false) lines.push(L('Bộ chấm chưa khóa: chủ dự án chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.', 'Grader not locked: the owner runs node .123456/guard.mjs proof approve so the AI cannot edit the adapter and reference tests.'));
   return lines.join('\n');
 }
 
@@ -1016,11 +1038,11 @@ async function deploymentCommand(args) {
   const positional = args.filter((x) => x !== '--json');
   const result = positional.length === 2 ? await verifyDeployment(...positional) : { status: 'invalid_arguments' };
   const messages = {
-    matched: 'Mã commit website công bố khớp với mã cần đối chiếu.',
-    mismatch: 'Website đang công bố một mã commit khác.',
-    unavailable: 'Chưa đọc được tệp phiên bản trên website.',
-    invalid_receipt: 'Tệp phiên bản phải là JSON tối đa 4 KiB, có trường revision là mã commit đầy đủ.',
-    invalid_arguments: 'Cách dùng: deployment https://ten-mien-cua-ban <ma-commit-40-hoac-64-ky-tu-hex> [--json]',
+    matched: L('Mã commit website công bố khớp với mã cần đối chiếu.', 'The commit published by the website matches the expected commit.'),
+    mismatch: L('Website đang công bố một mã commit khác.', 'The website publishes a different commit.'),
+    unavailable: L('Chưa đọc được tệp phiên bản trên website.', 'Could not read the version file on the website.'),
+    invalid_receipt: L('Tệp phiên bản phải là JSON tối đa 4 KiB, có trường revision là mã commit đầy đủ.', 'The version file must be JSON of at most 4 KiB with a revision field holding the full commit hash.'),
+    invalid_arguments: L('Cách dùng: deployment https://ten-mien-cua-ban <ma-commit-40-hoac-64-ky-tu-hex> [--json]', 'Usage: deployment https://your-domain <40-or-64-hex-commit> [--json]'),
   };
   if (args.includes('--json')) say(JSON.stringify(result));
   else say([messages[result.status], result.revision, result.http_status].filter(Boolean).join(' '));
@@ -1094,28 +1116,28 @@ export function findDuplicates(root, rel, cur, added, idx) {
   if (best.length < 2) return [];
   const h = best[0];
   const span = `${best[0].from}–${best[best.length - 1].to}`;
-  return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: `Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.` }];
+  return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: L(`Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.`, `New code (lines ${span}) duplicates ${h.other.file}:${h.other.line}. Reuse it or extract a shared function instead of copying.`) }];
 }
 
 // ======================= GÓI NPM =======================
 // Nhóm thư viện làm cùng một việc: dự án có sẵn một cái thì không cài thêm cái khác.
 const SAME_JOB = [
-  ['xử lý ngày giờ', ['moment', 'dayjs', 'date-fns', 'luxon']],
-  ['gọi HTTP', ['axios', 'got', 'node-fetch', 'ky', 'superagent', 'cross-fetch']],
-  ['tiện ích mảng/đối tượng', ['lodash', 'underscore', 'ramda', 'lodash-es']],
-  ['tạo mã ngẫu nhiên', ['uuid', 'nanoid', 'cuid', 'shortid']],
-  ['quản lý state', ['redux', '@reduxjs/toolkit', 'zustand', 'jotai', 'recoil', 'mobx', 'valtio']],
+  [L('xử lý ngày giờ', 'dates and times'), ['moment', 'dayjs', 'date-fns', 'luxon']],
+  [L('gọi HTTP', 'HTTP requests'), ['axios', 'got', 'node-fetch', 'ky', 'superagent', 'cross-fetch']],
+  [L('tiện ích mảng/đối tượng', 'array/object utilities'), ['lodash', 'underscore', 'ramda', 'lodash-es']],
+  [L('tạo mã ngẫu nhiên', 'random IDs'), ['uuid', 'nanoid', 'cuid', 'shortid']],
+  [L('quản lý state', 'state management'), ['redux', '@reduxjs/toolkit', 'zustand', 'jotai', 'recoil', 'mobx', 'valtio']],
   ['form', ['react-hook-form', 'formik', 'react-final-form']],
-  ['kiểm dữ liệu', ['zod', 'yup', 'joi', 'valibot', 'superstruct']],
+  [L('kiểm dữ liệu', 'validation'), ['zod', 'yup', 'joi', 'valibot', 'superstruct']],
   ['icon', ['react-icons', 'lucide-react', '@heroicons/react', '@tabler/icons-react', 'react-feather']],
-  ['thông báo toast', ['react-hot-toast', 'react-toastify', 'sonner', 'notistack']],
-  ['biểu đồ', ['chart.js', 'recharts', '@nivo/core', 'apexcharts', 'echarts', 'victory']],
-  ['ghép className', ['classnames', 'clsx']],
-  ['lấy dữ liệu phía client', ['@tanstack/react-query', 'swr', 'react-query']],
-  ['hiệu ứng', ['framer-motion', 'motion', 'react-spring', 'gsap']],
+  [L('thông báo toast', 'toasts'), ['react-hot-toast', 'react-toastify', 'sonner', 'notistack']],
+  [L('biểu đồ', 'charts'), ['chart.js', 'recharts', '@nivo/core', 'apexcharts', 'echarts', 'victory']],
+  [L('ghép className', 'className joining'), ['classnames', 'clsx']],
+  [L('lấy dữ liệu phía client', 'client-side data fetching'), ['@tanstack/react-query', 'swr', 'react-query']],
+  [L('hiệu ứng', 'animation'), ['framer-motion', 'motion', 'react-spring', 'gsap']],
   ['test', ['jest', 'vitest', 'mocha', 'ava']],
   ['ORM', ['prisma', '@prisma/client', 'drizzle-orm', 'typeorm', 'sequelize', 'mongoose', 'knex']],
-  ['băm mật khẩu', ['bcrypt', 'bcryptjs', 'argon2']],
+  [L('băm mật khẩu', 'password hashing'), ['bcrypt', 'bcryptjs', 'argon2']],
   ['CSS-in-JS', ['styled-components', '@emotion/react', '@emotion/styled', '@stitches/react']],
 ];
 const POPULAR = ['react', 'react-dom', 'next', 'vue', 'nuxt', 'svelte', 'vite', 'express', 'axios', 'lodash', 'moment', 'dayjs', 'zod', 'prisma', '@prisma/client', 'tailwindcss', 'typescript', 'eslint', 'prettier', 'jest', 'vitest', 'dotenv', 'cors', 'helmet', 'mongoose', 'stripe', 'openai', 'uuid', 'nanoid', 'bcrypt', 'bcryptjs', 'jsonwebtoken', 'nodemailer', 'socket.io', 'redux', 'zustand', 'swr', 'react-router', 'react-router-dom', 'framer-motion', 'clsx', 'classnames', 'sharp', 'multer', 'pg', 'mysql2', 'sqlite3', 'better-sqlite3', 'redis', 'ioredis', 'firebase', 'firebase-admin', '@supabase/supabase-js', '@supabase/ssr', 'date-fns', 'chart.js', 'recharts', 'react-hook-form', 'yup', 'formik', 'sass', 'postcss', 'autoprefixer', 'webpack', 'babel', 'commander', 'chalk', 'inquirer', 'yargs', 'cheerio', 'puppeteer', 'playwright', 'drizzle-orm', 'next-auth', 'lucide-react', 'react-icons', 'sonner', 'react-hot-toast', 'react-toastify', 'node-fetch', 'got', 'ws', 'body-parser', 'cookie-parser', 'express-session', 'passport', 'morgan', 'winston', 'pino', 'luxon', 'ramda', 'immer', 'graphql', 'apollo-server', '@apollo/client', 'three', 'gsap', 'expo', 'react-native'];
@@ -1155,20 +1177,20 @@ export async function checkPackages(cmd, info, cfg, fetcher = getJson) {
   for (const name of names) {
     if (info.deps[name]) continue;
     const meta = await fetcher(`https://registry.npmjs.org/${name.replace('/', '%2f')}`);
-    if (meta.status === 404) { res.deny.push(`Gói "${name}" không có trên npm: nhiều khả năng AI bịa tên. Tìm đúng tên trong tài liệu chính thức rồi cài.`); continue; }
+    if (meta.status === 404) { res.deny.push(L(`Gói "${name}" không có trên npm: nhiều khả năng AI bịa tên. Tìm đúng tên trong tài liệu chính thức rồi cài.`, `Package "${name}" does not exist on npm: the name is most likely hallucinated. Find the right name in the official docs, then install.`)); continue; }
     if (meta.status !== 200 || !meta.data) continue;
     const near = POPULAR.find((p) => p !== name && name.length >= 4 && lev(p, name) <= 2 && !name.startsWith(p + '-'));
     if (near) {
       const dl = await fetcher(`https://api.npmjs.org/downloads/point/last-week/${name.replace('/', '%2f')}`);
       const weekly = dl.data?.downloads;
-      if (typeof weekly === 'number' && weekly < 1000) { res.deny.push(`Gói "${name}" tên gần giống "${near}" nhưng chỉ ${weekly} lượt tải/tuần: dễ là gói giả mạo. Có phải ý là "${near}"?`); continue; }
+      if (typeof weekly === 'number' && weekly < 1000) { res.deny.push(L(`Gói "${name}" tên gần giống "${near}" nhưng chỉ ${weekly} lượt tải/tuần: dễ là gói giả mạo. Có phải ý là "${near}"?`, `Package "${name}" looks like "${near}" but has only ${weekly} downloads/week: likely a typosquat. Did you mean "${near}"?`)); continue; }
     }
     const latest = meta.data['dist-tags']?.latest;
     const dep = latest && meta.data.versions?.[latest]?.deprecated;
-    if (dep) res.notes.push(`Gói "${name}" đã bị tác giả đánh dấu ngừng dùng: ${clip(dep, 140)}`);
+    if (dep) res.notes.push(L(`Gói "${name}" đã bị tác giả đánh dấu ngừng dùng: ${clip(dep, 140)}`, `Package "${name}" is deprecated by its author: ${clip(dep, 140)}`));
     const grp = SAME_JOB.find(([, list]) => list.includes(name));
     const have = grp && grp[1].filter((x) => x !== name && info.deps[x]);
-    if (have && have.length) res.notes.push(`Dự án đã có ${have.join(', ')} để ${grp[0]}; cài thêm "${name}" là thừa. Dùng thư viện có sẵn, rồi gỡ "${name}".`);
+    if (have && have.length) res.notes.push(L(`Dự án đã có ${have.join(', ')} để ${grp[0]}; cài thêm "${name}" là thừa. Dùng thư viện có sẵn, rồi gỡ "${name}".`, `The project already uses ${have.join(', ')} for ${grp[0]}; "${name}" is redundant. Use the existing library and uninstall "${name}".`));
   }
   return res;
 }
@@ -1197,7 +1219,7 @@ export function trackShellResult(st, cmd, response) {
   st.errors[sig] = e;
   if (e.count >= 3 && e.told < e.count && (e.count === 3 || e.count % 3 === 0)) {
     e.told = e.count;
-    return { id: 'lap-loi', sev: 'canh_bao', msg: `Lỗi này lặp lại lần thứ ${e.count} sau các lần sửa: «${clip(sig, 90)}». Dừng sửa mò: tóm tắt các cách đã thử, gọi kham_loi (MCP 123456) để lấy hướng khác, hoặc hỏi người dùng.` };
+    return { id: 'lap-loi', sev: 'canh_bao', msg: L(`Lỗi này lặp lại lần thứ ${e.count} sau các lần sửa: «${clip(sig, 90)}». Dừng sửa mò: tóm tắt các cách đã thử, gọi kham_loi (MCP 123456) để lấy hướng khác, hoặc hỏi người dùng.`, `The same error is back after ${e.count} rounds of edits: «${clip(sig, 90)}». Stop guessing: summarize what you tried, call diagnose_error (123456 MCP) for another angle, or ask the user.`) };
   }
   return null;
 }
@@ -1274,9 +1296,9 @@ export function runChecks(root, checks, cfg) {
   const deadline = Date.now() + cfg.nghiem_thu.gioi_han_giay * 1000;
   for (const c of checks) {
     const left = deadline - Date.now();
-    if (left <= 0) return { ok: false, status: 'unmeasured', label: c.label, tail: 'Đã hết thời gian trước khi chạy phép kiểm.' };
+    if (left <= 0) return { ok: false, status: 'unmeasured', label: c.label, tail: L('Đã hết thời gian trước khi chạy phép kiểm.', 'Ran out of time before the check could run.') };
     const r = spawnSync(c.cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: left, env: { ...process.env, CI: '1', FORCE_COLOR: '0' }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-    if (r.error?.code === 'ETIMEDOUT') return { ok: false, status: 'unmeasured', label: c.label, tail: 'Lệnh kiểm tra hết thời gian, chưa có kết quả.' };
+    if (r.error?.code === 'ETIMEDOUT') return { ok: false, status: 'unmeasured', label: c.label, tail: L('Lệnh kiểm tra hết thời gian, chưa có kết quả.', 'The check command timed out without a result.') };
     if (r.status !== 0) {
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.replace(/\x1b\[[0-9;]*m/g, '');
       const lines = out.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim());
@@ -1312,11 +1334,11 @@ function projectFileKey(root, files) {
 function checkProject(root, cfg, info, withProof = false) {
   const checks = requiredChecks(root, cfg, info);
   if (checks.length && Object.keys(info.deps).length && !exists(path.join(root, 'node_modules')) && !exists(path.join(root, '.pnp.cjs')))
-    return { ok: false, status: 'unmeasured', label: 'dependencies', tail: 'Thiếu dependency của dự án để chạy build/test.' };
+    return { ok: false, status: 'unmeasured', label: 'dependencies', tail: L('Thiếu dependency của dự án để chạy build/test.', 'Project dependencies are missing, so build/test cannot run.') };
   const result = runChecks(root, checks, cfg);
   if (!result.ok) return { status: 'failed', ...result };
   if (!withProof && !cfg.nghiem_thu.lenh?.length && (!info.scripts.test || /no test specified/i.test(info.scripts.test)))
-    return { ok: false, status: 'unmeasured', label: 'test', tail: 'Chưa có lệnh kiểm thử hành vi. Khai báo script test hoặc done_check.commands phù hợp với dự án.' };
+    return { ok: false, status: 'unmeasured', label: 'test', tail: L('Chưa có lệnh kiểm thử hành vi. Khai báo script test hoặc done_check.commands phù hợp với dự án.', 'No behavior test command yet. Add a test script or done_check.commands for this project.') };
   return { ok: true, status: 'passed', commands: checks.map((c) => c.label) };
 }
 
@@ -1339,7 +1361,7 @@ export async function handle(n, root, opts = {}) {
       const hit = proofProtectedHit(root, n.editPaths.map((p) => relOf(root, p)).filter(Boolean));
       if (hit) {
         bump(st, 'chan-bo-cham'); logEvent(root, { su_kien: 'chan-bo-cham', tep: hit });
-        out.deny = `123456 chặn sửa ${hit}: tệp này thuộc bộ chấm hoặc chính công cụ giám sát. AI không tự sửa để cho qua. Nếu thật sự cần đổi, nói rõ với người dùng; họ tự sửa rồi chạy node .123456/guard.mjs proof approve.`;
+        out.deny = L(`123456 chặn sửa ${hit}: tệp này thuộc bộ chấm hoặc chính công cụ giám sát. AI không tự sửa để cho qua. Nếu thật sự cần đổi, nói rõ với người dùng; họ tự sửa rồi chạy node .123456/guard.mjs proof approve.`, `123456 blocked editing ${hit}: it belongs to the grader or to the guard itself. The AI must not edit it to pass. If it really needs to change, tell the user; they edit it and run node .123456/guard.mjs proof approve.`);
         return out;
       }
     }
@@ -1348,14 +1370,14 @@ export async function handle(n, root, opts = {}) {
       if (guarded) {
         bump(st, 'chan-bo-cham'); logEvent(root, { su_kien: 'chan-bo-cham', lenh: clip(n.command, 200) });
         out.deny = guarded === 'proof approve'
-          ? '123456: chỉ chủ dự án được duyệt bộ chấm (proof approve), trong terminal của họ. Nhờ người dùng xem lại adapter/test rồi tự chạy lệnh này.'
-          : `123456 chặn lệnh ghi vào ${guarded}: tệp thuộc bộ chấm đã khóa hoặc công cụ giám sát. Nếu cần đổi, để người dùng tự làm rồi chạy node .123456/guard.mjs proof approve.`;
+          ? L('123456: chỉ chủ dự án được duyệt bộ chấm (proof approve), trong terminal của họ. Nhờ người dùng xem lại adapter/test rồi tự chạy lệnh này.', '123456: only the project owner may approve the grader (proof approve), in their own terminal. Ask the user to review the adapter/tests and run it themselves.')
+          : L(`123456 chặn lệnh ghi vào ${guarded}: tệp thuộc bộ chấm đã khóa hoặc công cụ giám sát. Nếu cần đổi, để người dùng tự làm rồi chạy node .123456/guard.mjs proof approve.`, `123456 blocked a command writing to ${guarded}: it belongs to the locked grader or the guard. If it must change, the user does it and runs node .123456/guard.mjs proof approve.`);
         return out;
       }
       const bad = checkCommand(n.command, cfg);
       if (bad.length) { bump(st, 'chan-lenh'); logEvent(root, { su_kien: 'chan-lenh', lenh: clip(n.command, 200) }); out.deny = blockCommandText(bad); return out; }
       const sec = cfg.chan_doc_thua && shellReadsSecret(n.command);
-      if (sec) { bump(st, 'chan-doc'); out.deny = `123456 chặn đọc ${sec}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI.`; return out; }
+      if (sec) { bump(st, 'chan-doc'); out.deny = L(`123456 chặn đọc ${sec}: tệp chứa khóa bí mật không nên vào ngữ cảnh AI.`, `123456 blocked reading ${sec}: files with secret keys must stay out of the AI context.`); return out; }
       if (parseInstall(n.command).length) {
         const pk = await checkPackages(n.command, info, cfg, opts.fetcher);
         if (pk.deny.length) { bump(st, 'chan-goi'); logEvent(root, { su_kien: 'chan-goi', lenh: clip(n.command, 200) }); out.deny = '123456: ' + pk.deny.join(' '); return out; }
@@ -1390,7 +1412,7 @@ export async function handle(n, root, opts = {}) {
           const added = cur === null ? [] : addedLines(base, cur);
           if (cfg.soi_sau_sua) findings.push(...checkEdit({ root, rel, cur, base, added, cfg, info }));
           if (idx && cur !== null && added.length >= 3) findings.push(...findDuplicates(root, rel, cur, added, idx));
-          if (st.fileEdits[rel] === 8) findings.push({ id: 'sua-mai-mot-tep', sev: 'nhac', file: rel, msg: `${rel} đã bị sửa 8 lần trong phiên này. Nếu đang sửa mò, dừng lại xác định nguyên nhân trước (kham_loi có thể giúp).` });
+          if (st.fileEdits[rel] === 8) findings.push({ id: 'sua-mai-mot-tep', sev: 'nhac', file: rel, msg: L(`${rel} đã bị sửa 8 lần trong phiên này. Nếu đang sửa mò, dừng lại xác định nguyên nhân trước (kham_loi có thể giúp).`, `${rel} has been edited 8 times this session. If you are guessing, stop and find the cause first (diagnose_error can help).`) });
           if (cur !== null) saveSnap(root, rel, cur);
         }
         st.lastScan = Date.now();
@@ -1418,15 +1440,15 @@ export async function handle(n, root, opts = {}) {
         const rounds = st.proofPending?.signature === signature ? st.proofPending.rounds + 1 : 1;
         st.proofPending = { signature, rounds };
         if (rounds > cfg.nghiem_thu.toi_da_vong) {
-          out.note = '123456: vẫn chưa qua sau ' + (rounds - 1) + ' lượt sửa, cho dừng để bạn xem lại. ' + reason;
+          out.note = L('123456: vẫn chưa qua sau ' + (rounds - 1) + ' lượt sửa, cho dừng để bạn xem lại. ', '123456: still failing after ' + (rounds - 1) + ' fix rounds, letting the agent stop so you can review. ') + reason;
           st.proofPending = null; st.dirty = false;
-        } else out.block = '123456: chưa xong — ' + reason + '\nSửa cho qua rồi mới báo xong (không sửa test hay bộ chấm để cho qua).';
+        } else out.block = L('123456: chưa xong — ', '123456: not done — ') + reason + L('\nSửa cho qua rồi mới báo xong (không sửa test hay bộ chấm để cho qua).', '\nMake it pass before reporting done (do not edit tests or the grader to get there).');
       };
       const useGit = git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';
       const proof = (useGit || st.dirty) ? proofReport(root, { touched: useGit ? [] : localFiles }) : { status: 'not_required', jobs: [], suggestions: [] };
       for (const sg of proof.suggestions || []) noteOnce('goi-y|' + sg.kind + '|' + sg.path,
-        `123456 (gợi ý): ${sg.path} có vẻ là logic ${sg.kind === 'price' ? 'tính tiền' : 'đọc dữ liệu theo người dùng'}. Muốn guard kiểm bằng hành vi thật, khai báo trong .123456/proofs.json (lệnh proof).`);
-      if (proof.locked === false && proof.status !== 'not_required') noteOnce('chua-khoa', '123456: bộ chấm chưa khóa — bạn chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.');
+        L(`123456 (gợi ý): ${sg.path} có vẻ là logic ${sg.kind === 'price' ? 'tính tiền' : 'đọc dữ liệu theo người dùng'}. Muốn guard kiểm bằng hành vi thật, khai báo trong .123456/proofs.json (lệnh proof).`, `123456 (tip): ${sg.path} looks like ${sg.kind === 'price' ? 'pricing' : 'per-user data access'} logic. To have the guard test its real behavior, declare it in .123456/proofs.json (proof command).`));
+      if (proof.locked === false && proof.status !== 'not_required') noteOnce('chua-khoa', L('123456: bộ chấm chưa khóa — bạn chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.', '123456: the grader is not locked — run node .123456/guard.mjs proof approve so the AI cannot edit the adapter and reference tests.'));
       if (proof.status !== 'not_required') {
         const verified = proof.status === 'passed';
         const project = verified ? checkProject(root, cfg, info, true) : null;
@@ -1448,7 +1470,7 @@ export async function handle(n, root, opts = {}) {
         }
         st.dirty = false; st.proofPending = null;
         const why = verified ? project.label + ': ' + project.tail : describeProof(proof, { suggestions: false });
-        noteOnce('chua-do|' + sha(why), '123456: chưa đủ bằng chứng (không chặn) — ' + clip(why, 600));
+        noteOnce('chua-do|' + sha(why), L('123456: chưa đủ bằng chứng (không chặn) — ', '123456: not enough evidence (not blocking) — ') + clip(why, 600));
         return finish();
       }
       const tracked = useGit ? proofPaths(root, git(root, ['rev-parse', '--verify', 'HEAD']) ? 'HEAD' : emptyTree, false) : null;
@@ -1464,13 +1486,14 @@ export async function handle(n, root, opts = {}) {
         st.dirty = false; st.proofPending = null;
         const ran = (requiredChecks(root, cfg, info).map((c) => c.label)).join(', ');
         noteOnce('chua-do|' + r.label, r.label === 'test'
-          ? '123456: dự án chưa có test tự động nên chưa kiểm được hành vi' + (ran ? ' (đã chạy: ' + ran + ')' : '') + '. Thêm script test để AI phải qua test trước khi báo xong.'
-          : '123456: chưa kiểm được (' + r.label + ') — ' + clip(r.tail, 300));
+          ? L('123456: dự án chưa có test tự động nên chưa kiểm được hành vi' + (ran ? ' (đã chạy: ' + ran + ')' : '') + '. Thêm script test để AI phải qua test trước khi báo xong.',
+            '123456: the project has no automated tests, so behavior was not checked' + (ran ? ' (ran: ' + ran + ')' : '') + '. Add a test script so the AI must pass tests before reporting done.')
+          : L('123456: chưa kiểm được (' + r.label + ') — ', '123456: could not check (' + r.label + ') — ') + clip(r.tail, 300));
         return finish();
       }
       st.dirty = true;
       bump(st, 'nghiem-thu-hong');
-      const reason = '`' + r.label + '` đang hỏng sau các thay đổi vừa rồi:\n' + clip(r.tail, 1200);
+      const reason = '`' + r.label + '`' + L(' đang hỏng sau các thay đổi vừa rồi:\n', ' is failing after the latest changes:\n') + clip(r.tail, 1200);
       blockOrNote(sha(r.label + r.tail), reason);
       st.stopRounds = st.proofPending?.rounds || 0;
       return finish();
@@ -1483,7 +1506,7 @@ export async function handle(n, root, opts = {}) {
 const sevRank = (s) => ({ chan: 3, canh_bao: 2, nhac: 1 })[s] || 0;
 function formatFeedback(msgs) {
   const top = msgs.slice(0, 3);
-  return `123456 soi bản sửa:\n- ${top.join('\n- ')}${msgs.length > 3 ? `\n(+${msgs.length - 3} điểm khác, xem: node .123456/guard.mjs report)` : ''}`;
+  return `${L('123456 soi bản sửa', '123456 edit review')}:\n- ${top.join('\n- ')}${msgs.length > 3 ? L(`\n(+${msgs.length - 3} điểm khác, xem: node .123456/guard.mjs report)`, `\n(+${msgs.length - 3} more, see: node .123456/guard.mjs report)`) : ''}`;
 }
 
 // ---------- Định dạng trả lời cho từng công cụ ----------
@@ -1523,6 +1546,7 @@ export async function hookMain(tool, event, raw, opts = {}) {
   try { inp = raw ? JSON.parse(raw) : {}; } catch { inp = {}; }
   const n = normalize(tool, event, inp);
   const root = findRoot(opts.root || n.cwd || process.cwd());
+  setLang(root);
   // Chạy từ plugin Claude Code: chỉ làm việc trong thư mục dự án (có git/package.json/.123456), và nhường cho bản cài
   // trong dự án nếu có, để không chạy hai lần.
   if (opts.plugin) {
@@ -1531,7 +1555,7 @@ export async function hookMain(tool, event, raw, opts = {}) {
     if (!isProject || /\.123456[\\/](guard|giam-sat)\.mjs/.test(local)) return respond(tool, n, {});
   }
   let r = {};
-  try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: '123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.' } : {}; }
+  try { r = await handle(n, root, opts); } catch (e) { logEvent(root, { su_kien: 'loi-giam-sat', loi: clip(e.message, 200) }); r = n.kind === 'stop' ? { note: L('123456: công cụ giám sát gặp lỗi khi kiểm tra nên đã cho dừng. Chạy node .123456/guard.mjs proof --json để xem lại.', '123456: the guard hit an error while checking, so it let the agent stop. Run node .123456/guard.mjs proof --json to review.') } : {}; }
   return respond(tool, n, r);
 }
 
@@ -1541,7 +1565,7 @@ const MARK = /\.123456[\\/](guard|giam-sat)\.mjs/; // giam-sat.mjs: tên cũ (v1
 const nodeCmd = (prefix, tool, ev) => `node "${prefix}/.123456/guard.mjs" hook ${tool} ${ev}`;
 const TOOL_SPECS = {
   claude: {
-    file: '.claude/settings.json', label: 'Claude Code (và Devin/Windsurf đọc chung tệp này)',
+    file: '.claude/settings.json', label: L('Claude Code (và Devin/Windsurf đọc chung tệp này)', 'Claude Code (Devin/Windsurf read the same file)'),
     entries: () => {
       const c = (ev) => nodeCmd('${CLAUDE_PROJECT_DIR:-.}', 'claude', ev);
       return { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: c('PreToolUse'), timeout: 30 }] }],
@@ -1553,9 +1577,9 @@ const TOOL_SPECS = {
     file: '.codex/hooks.json', label: 'Codex',
     entries: () => {
       const h = (ev, timeout, statusMessage) => ({ type: 'command', command: nodeCmd('$(git rev-parse --show-toplevel 2>/dev/null || pwd)', 'codex', ev), commandWindows: `node .123456\\guard.mjs hook codex ${ev}`, timeout, statusMessage });
-      return { PreToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write', hooks: [h('PreToolUse', 30, '123456 kiểm lệnh')] }],
-        PostToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write', hooks: [h('PostToolUse', 60, '123456 soi bản sửa')] }],
-        Stop: [{ hooks: [h('Stop', 600, '123456 nghiệm thu')] }] };
+      return { PreToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write', hooks: [h('PreToolUse', 30, L('123456 kiểm lệnh', '123456 command check'))] }],
+        PostToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write', hooks: [h('PostToolUse', 60, L('123456 soi bản sửa', '123456 edit review'))] }],
+        Stop: [{ hooks: [h('Stop', 600, L('123456 nghiệm thu', '123456 done check'))] }] };
     },
   },
   cursor: {
@@ -1590,7 +1614,7 @@ function stripOurs(hooks, flat) {
 function editHookFile(root, spec, install) {
   const f = path.join(root, spec.file);
   const cur = exists(f) ? readJson(f, undefined) : {};
-  if (cur === undefined) return `bỏ qua ${spec.file} (tệp JSON đang lỗi cú pháp, không dám sửa)`;
+  if (cur === undefined) return L(`bỏ qua ${spec.file} (tệp JSON đang lỗi cú pháp, không dám sửa)`, `skipped ${spec.file} (invalid JSON, left untouched)`);
   const o = cur || {};
   o.hooks = stripOurs(o.hooks || {}, spec.flat);
   if (install) {
@@ -1646,12 +1670,15 @@ function editGitignore(root) {
   if (!miss.length) return;
   fs.writeFileSync(f, (t && !t.endsWith('\n') ? t + '\n' : t) + (have.has(GI_BLOCK[0]) ? miss : [GI_BLOCK[0], ...miss]).join('\n') + '\n');
 }
-export function install(root, tools) {
+export function install(root, tools, language = '') {
   const dest = path.join(root, DIR, 'guard.mjs');
   try { fs.rmSync(path.join(root, DIR, 'giam-sat.mjs'), { force: true }); } catch { /* tên cũ */ }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (path.resolve(SELF) !== path.resolve(dest)) fs.copyFileSync(SELF, dest);
-  if (!exists(path.join(root, DIR, 'config.json'))) writeJson(path.join(root, DIR, 'config.json'), configForFile());
+  const cfgFile = path.join(root, DIR, 'config.json');
+  // Ngôn ngữ thông báo cho AI: --lang=en|vi, không có thì theo ngôn ngữ đang dùng (biến GUARD_LANG, cấu hình cũ hoặc ngôn ngữ máy).
+  if (!exists(cfgFile)) writeJson(cfgFile, { language: language || lang(), ...configForFile() });
+  else if (language) { const c = readJsonc(cfgFile, null); if (c) writeJson(cfgFile, { ...c, language }); }
   const done = tools.map((t) => `${TOOL_SPECS[t].label}: ${editHookFile(root, TOOL_SPECS[t], true)}`);
   const pc = editPreCommit(root, true);
   editGitignore(root);
@@ -1686,12 +1713,12 @@ export function preCommit(root) {
 function ciProofBase(root) {
   const provided = process.env.GUARD_BASE_SHA;
   if (provided) {
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(provided)) throw new Error('GUARD_BASE_SHA không hợp lệ.');
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(provided)) throw new Error(L('GUARD_BASE_SHA không hợp lệ.', 'Invalid GUARD_BASE_SHA.'));
     return provided;
   }
   if (process.env.GITHUB_BASE_REF) {
     const base = git(root, ['merge-base', 'HEAD', 'refs/remotes/origin/' + process.env.GITHUB_BASE_REF]);
-    if (!base) throw new Error('Thiếu mốc nhánh đích trong checkout CI.');
+    if (!base) throw new Error(L('Thiếu mốc nhánh đích trong checkout CI.', 'The CI checkout has no base branch commit.'));
     return base.trim();
   }
   return git(root, ['rev-parse', '--verify', 'HEAD~1']) ? 'HEAD~1' : emptyTree;
@@ -1699,7 +1726,7 @@ function ciProofBase(root) {
 export function ciReview(root) {
   const baseRef = ciProofBase(root);
   const names = proofPaths(root, baseRef, true);
-  if (!names) throw new Error('Không đọc được mốc so sánh Git của CI.');
+  if (!names) throw new Error(L('Không đọc được mốc so sánh Git của CI.', 'Cannot read the CI Git comparison base.'));
   const items = names.map((rel) => ({ rel, cur: exists(path.join(root, rel)) ? readText(path.join(root, rel)) : null, base: baseRef ? git(root, ['show', `${baseRef}:${rel}`]) || '' : '' }));
   return reviewChanges(root, items);
 }
@@ -1809,7 +1836,7 @@ export async function healthCheck(root, { network = false } = {}) {
   // Test và luồng chính
   const tests = files.filter(isTest);
   const testText = tests.map((f) => texts.get(f) || '').join('\n');
-  const flows = [['đăng nhập', /(login|signin|sign-in|dang-nhap|auth)/i], ['thanh toán', /(checkout|payment|stripe|vnpay|momo|payos|thanh-toan)/i]]
+  const flows = [[L('đăng nhập', 'login'), /(login|signin|sign-in|dang-nhap|auth)/i], [L('thanh toán', 'payment'), /(checkout|payment|stripe|vnpay|momo|payos|thanh-toan)/i]]
     .filter(([, re]) => code.some((f) => re.test(f) || re.test((texts.get(f) || '').slice(0, 4000))))
     .map(([name, re]) => ({ luong: name, co_test: re.test(testText) }));
   // Bảo mật + API lỗi thời
@@ -1838,16 +1865,16 @@ export async function healthCheck(root, { network = false } = {}) {
   if (reg) score -= Math.min(9, reg.ngung.length * 3);
   score = Math.max(0, Math.round(score));
   const grade = score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 65 ? 'C' : score >= 50 ? 'D' : 'F';
-  const checks = detectChecks(root, cfg, info).map((c) => c.label).join(', ') || 'build/test của dự án';
+  const checks = detectChecks(root, cfg, info).map((c) => c.label).join(', ') || L('build/test của dự án', 'the project build/tests');
   const plan = [];
-  for (const x of sec.slice(0, 5)) plan.push({ viec: 'bao_mat', muc: x.sev, mo_ta: `${x.file}${x.line ? ':' + x.line : ''} — ${x.msg}`, prompt: `Sửa lỗ hổng sau, giữ nguyên tính năng: ${x.msg} (tệp ${x.file}). Sau đó chạy ${checks}.` });
-  for (const fl of flows.filter((x) => !x.co_test)) plan.push({ viec: 'luoi_test', mo_ta: `Luồng ${fl.luong} chưa có test`, prompt: `Viết 2–3 test khói cho luồng ${fl.luong} (trường hợp đúng và một trường hợp lỗi) trước khi dọn code. Không sửa mã ứng dụng ở bước này.` });
-  for (const x of old.slice(0, 5)) plan.push({ viec: 'api_loi_thoi', mo_ta: `${x.file}:${x.line} — ${x.msg}`, prompt: `${x.msg} Sửa ở ${x.file}, rồi chạy ${checks}.` });
-  for (const p of [...pairs.values()].slice(0, 5)) plan.push({ viec: 'code_trung', mo_ta: `Đoạn trùng: ${p}`, prompt: `Hai đoạn ${p} gần như giống nhau. Gom thành một hàm dùng chung, thay hai chỗ bằng lời gọi hàm đó, không đổi hành vi. Chạy ${checks}.` });
-  for (const b of big.slice(0, 3)) plan.push({ viec: 'tach_tep', mo_ta: `${b.tep} dài ${b.dong} dòng`, prompt: `Tách ${b.tep} thành các tệp nhỏ theo chức năng, giữ nguyên export công khai để nơi khác không phải sửa. Chạy ${checks}.` });
-  if (unusedDeps.length) plan.push({ viec: 'goi_thua', mo_ta: `Có thể không dùng: ${unusedDeps.slice(0, 8).join(', ')}`, prompt: `Kiểm các gói sau có còn dùng không (tìm trong mã và cấu hình): ${unusedDeps.slice(0, 8).join(', ')}. Gói nào chắc chắn không dùng thì gỡ bằng ${info.pm}. Chạy ${checks}.` });
-  if (unusedFiles.length) plan.push({ viec: 'tep_thua', mo_ta: `Có thể không dùng: ${unusedFiles.slice(0, 6).join(', ')}`, prompt: `Kiểm các tệp sau có còn được dùng không (import, route, cấu hình): ${unusedFiles.slice(0, 6).join(', ')}. Tệp nào chắc chắn thừa thì xóa. Chạy ${checks}.` });
-  if (reg?.ngung.length) plan.push({ viec: 'goi_ngung', mo_ta: `Gói ngừng phát triển: ${reg.ngung.map((x) => x.goi).join(', ')}`, prompt: `Thay các gói đã ngừng phát triển theo hướng dẫn của tác giả: ${reg.ngung.map((x) => `${x.goi} (${x.ly_do})`).join('; ')}. Chạy ${checks}.` });
+  for (const x of sec.slice(0, 5)) plan.push({ viec: 'bao_mat', muc: x.sev, mo_ta: `${x.file}${x.line ? ':' + x.line : ''} — ${x.msg}`, prompt: L(`Sửa lỗ hổng sau, giữ nguyên tính năng: ${x.msg} (tệp ${x.file}). Sau đó chạy ${checks}.`, `Fix this vulnerability without changing features: ${x.msg} (file ${x.file}). Then run ${checks}.`) });
+  for (const fl of flows.filter((x) => !x.co_test)) plan.push({ viec: 'luoi_test', mo_ta: L(`Luồng ${fl.luong} chưa có test`, `No tests for the ${fl.luong} flow`), prompt: L(`Viết 2–3 test khói cho luồng ${fl.luong} (trường hợp đúng và một trường hợp lỗi) trước khi dọn code. Không sửa mã ứng dụng ở bước này.`, `Write 2–3 smoke tests for the ${fl.luong} flow (a happy path and one failure case) before cleaning up. Do not change app code in this step.`) });
+  for (const x of old.slice(0, 5)) plan.push({ viec: 'api_loi_thoi', mo_ta: `${x.file}:${x.line} — ${x.msg}`, prompt: L(`${x.msg} Sửa ở ${x.file}, rồi chạy ${checks}.`, `${x.msg} Fix it in ${x.file}, then run ${checks}.`) });
+  for (const p of [...pairs.values()].slice(0, 5)) plan.push({ viec: 'code_trung', mo_ta: L(`Đoạn trùng: ${p}`, `Duplicate: ${p}`), prompt: L(`Hai đoạn ${p} gần như giống nhau. Gom thành một hàm dùng chung, thay hai chỗ bằng lời gọi hàm đó, không đổi hành vi. Chạy ${checks}.`, `The blocks ${p} are nearly identical. Extract one shared function, call it from both places, keep behavior unchanged. Run ${checks}.`) });
+  for (const b of big.slice(0, 3)) plan.push({ viec: 'tach_tep', mo_ta: L(`${b.tep} dài ${b.dong} dòng`, `${b.tep} is ${b.dong} lines long`), prompt: L(`Tách ${b.tep} thành các tệp nhỏ theo chức năng, giữ nguyên export công khai để nơi khác không phải sửa. Chạy ${checks}.`, `Split ${b.tep} into smaller files by feature, keeping the public exports so other files need no changes. Run ${checks}.`) });
+  if (unusedDeps.length) plan.push({ viec: 'goi_thua', mo_ta: L(`Có thể không dùng: ${unusedDeps.slice(0, 8).join(', ')}`, `Possibly unused: ${unusedDeps.slice(0, 8).join(', ')}`), prompt: L(`Kiểm các gói sau có còn dùng không (tìm trong mã và cấu hình): ${unusedDeps.slice(0, 8).join(', ')}. Gói nào chắc chắn không dùng thì gỡ bằng ${info.pm}. Chạy ${checks}.`, `Check whether these packages are still used (search code and config): ${unusedDeps.slice(0, 8).join(', ')}. Uninstall the ones that are definitely unused with ${info.pm}. Run ${checks}.`) });
+  if (unusedFiles.length) plan.push({ viec: 'tep_thua', mo_ta: L(`Có thể không dùng: ${unusedFiles.slice(0, 6).join(', ')}`, `Possibly unused: ${unusedFiles.slice(0, 6).join(', ')}`), prompt: L(`Kiểm các tệp sau có còn được dùng không (import, route, cấu hình): ${unusedFiles.slice(0, 6).join(', ')}. Tệp nào chắc chắn thừa thì xóa. Chạy ${checks}.`, `Check whether these files are still used (imports, routes, config): ${unusedFiles.slice(0, 6).join(', ')}. Delete the ones that are definitely unused. Run ${checks}.`) });
+  if (reg?.ngung.length) plan.push({ viec: 'goi_ngung', mo_ta: L(`Gói ngừng phát triển: ${reg.ngung.map((x) => x.goi).join(', ')}`, `Abandoned packages: ${reg.ngung.map((x) => x.goi).join(', ')}`), prompt: L(`Thay các gói đã ngừng phát triển theo hướng dẫn của tác giả: ${reg.ngung.map((x) => `${x.goi} (${x.ly_do})`).join('; ')}. Chạy ${checks}.`, `Replace the abandoned packages as their authors advise: ${reg.ngung.map((x) => `${x.goi} (${x.ly_do})`).join('; ')}. Run ${checks}.`) });
   const res = {
     phien_ban: VERSION, luc: new Date().toISOString(), du_an: info.pkg.name || path.basename(root), diem: score, hang: grade,
     so_lieu: { tep_ma: code.length, dong_ma: lines, trung_lap_phan_tram: dupPct, tep_dai: big.length, tep_co_the_thua: unusedFiles.length, goi_co_the_thua: unusedDeps.length,
@@ -1870,8 +1897,8 @@ export async function prelaunch(root) {
   const has = (re) => all.some(([, t]) => re.test(t));
   const items = [];
   const add = (muc, tieu_de, trang_thai, huong_dan) => items.push({ muc, tieu_de, trang_thai, huong_dan });
-  add('bao_mat', 'Không còn lỗ hổng nghiêm trọng trong mã', h.so_lieu.lo_hong_nghiem_trong ? 'loi' : h.so_lieu.lo_hong ? 'canh_bao' : 'dat',
-    h.so_lieu.lo_hong ? h.chi_tiet.lo_hong.slice(0, 5).map((x) => `${x.file}: ${x.msg}`).join(' | ') : 'Không thấy khóa lộ, service_role ở trình duyệt, RLS bị tắt.');
+  add('bao_mat', L('Không còn lỗ hổng nghiêm trọng trong mã', 'No critical vulnerabilities in the code'), h.so_lieu.lo_hong_nghiem_trong ? 'loi' : h.so_lieu.lo_hong ? 'canh_bao' : 'dat',
+    h.so_lieu.lo_hong ? h.chi_tiet.lo_hong.slice(0, 5).map((x) => `${x.file}: ${x.msg}`).join(' | ') : L('Không thấy khóa lộ, service_role ở trình duyệt, RLS bị tắt.', 'No leaked keys, browser-side service_role or disabled RLS found.'));
   const gi = readText(path.join(root, '.gitignore')) || '';
   const envTracked = (git(root, ['ls-files']) || '').split('\n').filter((f) => /(^|\/)\.env(\.|$)/.test(f) && !/\.(example|sample|template)$/.test(f));
   // .env trong git chỉ chứa giá trị mẫu (changethis, rỗng, localhost) hoặc biến công khai (NEXT_PUBLIC_, VITE_…): cảnh báo, không phải lỗi chặn.
@@ -1886,31 +1913,31 @@ export async function prelaunch(root) {
     const secretValue = /^(sk|rk|pk)_(live|test)_|^(ghp|gho|github_pat|xox[abp]|AKIA|AIza|eyJ)|^-----BEGIN/.test(v) || (v.length >= 24 && /[a-z]/.test(v) && /[A-Z0-9]/.test(v) && !/\s/.test(v) && !/^https?:\/\//.test(v));
     return secretName || secretValue;
   }));
-  add('bao_mat', '.env không bị đưa lên git', realSecret.length ? 'loi' : envTracked.length ? 'canh_bao' : /(^|\n)\s*\.env/.test(gi) ? 'dat' : 'canh_bao',
-    realSecret.length ? `Đang theo dõi: ${realSecret.join(', ')}. Xóa khỏi git (git rm --cached), thêm vào .gitignore và ĐỔI mọi khóa trong đó.`
-      : envTracked.length ? `${envTracked.join(', ')} đang trong git nhưng chỉ có giá trị mẫu hoặc biến công khai. Đổi tên thành .env.example để không ai lỡ ghi khóa thật vào đó.` : 'Thêm .env* vào .gitignore (giữ .env.example).');
+  add('bao_mat', L('.env không bị đưa lên git', '.env is not committed to git'), realSecret.length ? 'loi' : envTracked.length ? 'canh_bao' : /(^|\n)\s*\.env/.test(gi) ? 'dat' : 'canh_bao',
+    realSecret.length ? L(`Đang theo dõi: ${realSecret.join(', ')}. Xóa khỏi git (git rm --cached), thêm vào .gitignore và ĐỔI mọi khóa trong đó.`, `Tracked: ${realSecret.join(', ')}. Remove from git (git rm --cached), add to .gitignore and ROTATE every key in it.`)
+      : envTracked.length ? L(`${envTracked.join(', ')} đang trong git nhưng chỉ có giá trị mẫu hoặc biến công khai. Đổi tên thành .env.example để không ai lỡ ghi khóa thật vào đó.`, `${envTracked.join(', ')} is in git but only holds sample values or public variables. Rename it to .env.example so nobody puts a real key there by mistake.`) : L('Thêm .env* vào .gitignore (giữ .env.example).', 'Add .env* to .gitignore (keep .env.example).'));
   const sqlNoRls = h.chi_tiet.lo_hong.filter((x) => x.id === 'bang-chua-rls' || x.id === 'tat-rls');
-  if (has(/supabase/i)) add('bao_mat', 'Mọi bảng Supabase đã bật RLS và có policy', sqlNoRls.length ? 'loi' : 'tu_xac_nhan',
-    sqlNoRls.length ? sqlNoRls.map((x) => x.msg).join(' | ') : 'Mở Supabase > Table Editor: cột RLS phải bật ở mọi bảng có dữ liệu riêng. Chạy kham_link với URL app để thử đọc bảng bằng anon key.');
+  if (has(/supabase/i)) add('bao_mat', L('Mọi bảng Supabase đã bật RLS và có policy', 'Every Supabase table has RLS and policies'), sqlNoRls.length ? 'loi' : 'tu_xac_nhan',
+    sqlNoRls.length ? sqlNoRls.map((x) => x.msg).join(' | ') : L('Mở Supabase > Table Editor: cột RLS phải bật ở mọi bảng có dữ liệu riêng. Chạy kham_link với URL app để thử đọc bảng bằng anon key.', 'Open Supabase > Table Editor: RLS must be on for every table with private data. Run scan_url on the app URL to try reading tables with the anon key.'));
   // Chỉ coi là "đang bán hàng qua X" khi mã thật sự dùng thư viện/endpoint của X (không khớp chữ "stripe" trong tên biến, tài liệu).
   const pay = [['Stripe', /from\s+['"]stripe['"]|require\(\s*['"]stripe['"]\s*\)|new\s+Stripe\s*\(/, /constructEvent(Async)?\s*\(/], ['VNPay', /vnp_TmnCode|vnp_SecureHash|from\s+['"]vnpay['"]|require\(\s*['"]vnpay['"]\s*\)/i, /verifyIpnCall|verifyReturnUrl|vnp_SecureHash[\s\S]{0,400}createHmac\(\s*['"]sha512|createHmac\(\s*['"]sha512[\s\S]{0,600}vnp_SecureHash/i], ['MoMo', /momo/i, /createHmac\(\s*['"]sha256[\s\S]{0,800}signature|signature[\s\S]{0,800}createHmac\(\s*['"]sha256/i], ['PayOS', /payos/i, /verifyPaymentWebhookData|checksumKey|createHmac\(\s*['"]sha256/i]];
   const selling = pay.filter(([, re]) => has(re));
   for (const [name, re, verify] of selling) {
     const ok = all.some(([, t]) => re.test(t) && verify.test(t));
-    add('thanh_toan', `${name}: webhook/IPN có kiểm chữ ký`, ok ? 'dat' : 'loi', ok ? 'Thấy đoạn kiểm chữ ký.' : `Không thấy đoạn kiểm chữ ký ${name}. Phải kiểm chữ ký (HMAC theo tài liệu ${name}) trước khi cập nhật đơn, nếu không ai cũng giả được thông báo đã thanh toán.`);
+    add('thanh_toan', L(`${name}: webhook/IPN có kiểm chữ ký`, `${name}: webhook/IPN verifies the signature`), ok ? 'dat' : 'loi', ok ? L('Thấy đoạn kiểm chữ ký.', 'Signature verification found.') : L(`Không thấy đoạn kiểm chữ ký ${name}. Phải kiểm chữ ký (HMAC theo tài liệu ${name}) trước khi cập nhật đơn, nếu không ai cũng giả được thông báo đã thanh toán.`, `No ${name} signature verification found. Verify the signature (HMAC per the ${name} docs) before updating orders, otherwise anyone can fake a "paid" notification.`));
   }
   if (selling.length) {
     const trust = all.filter(([, t]) => /(stripe|vnp_|momo|payos)/i.test(t) && /(req\.body|body|await\s+req\.json\(\))\s*\.\s*(amount|price|total|so_tien|gia)\b/i.test(t)).map(([f]) => f);
-    add('thanh_toan', 'Số tiền tính ở máy chủ, không lấy từ trình duyệt', trust.length ? 'canh_bao' : 'tu_xac_nhan', trust.length ? `Có thể đang lấy số tiền từ dữ liệu gửi lên: ${trust.slice(0, 3).join(', ')}. Tính lại giá từ database theo mã sản phẩm.` : 'Kiểm lại: giá và tổng tiền phải đọc từ database phía máy chủ.');
+    add('thanh_toan', L('Số tiền tính ở máy chủ, không lấy từ trình duyệt', 'Amounts are computed on the server, not taken from the browser'), trust.length ? 'canh_bao' : 'tu_xac_nhan', trust.length ? L(`Có thể đang lấy số tiền từ dữ liệu gửi lên: ${trust.slice(0, 3).join(', ')}. Tính lại giá từ database theo mã sản phẩm.`, `The amount may come from client-sent data: ${trust.slice(0, 3).join(', ')}. Recompute prices from the database by product ID.`) : L('Kiểm lại: giá và tổng tiền phải đọc từ database phía máy chủ.', 'Double-check: prices and totals must be read from the database on the server.'));
   }
-  add('van_hanh', 'Có theo dõi lỗi khi chạy thật', Object.keys(info.deps).some((d) => /sentry|logrocket|highlight|bugsnag|rollbar|posthog/.test(d)) ? 'dat' : 'canh_bao', 'Gắn công cụ theo dõi lỗi (ví dụ Sentry gói miễn phí) để biết khi người dùng gặp lỗi.');
-  add('van_hanh', 'Có giới hạn tần suất cho đăng nhập/API công khai', Object.keys(info.deps).some((d) => /rate-?limit|ratelimit|limiter/.test(d)) || has(/rateLimit|ratelimit/i) ? 'dat' : 'canh_bao', 'Thêm giới hạn số lần gọi (đăng nhập, gửi mail, API AI) để tránh bị dò mật khẩu và tốn tiền.');
-  add('van_hanh', 'Sao lưu database', 'tu_xac_nhan', 'Bật sao lưu tự động của nhà cung cấp hoặc chạy pg_dump định kỳ, và thử khôi phục một lần.');
+  add('van_hanh', L('Có theo dõi lỗi khi chạy thật', 'Production error tracking'), Object.keys(info.deps).some((d) => /sentry|logrocket|highlight|bugsnag|rollbar|posthog/.test(d)) ? 'dat' : 'canh_bao', L('Gắn công cụ theo dõi lỗi (ví dụ Sentry gói miễn phí) để biết khi người dùng gặp lỗi.', 'Add error tracking (e.g. Sentry free tier) so you know when users hit errors.'));
+  add('van_hanh', L('Có giới hạn tần suất cho đăng nhập/API công khai', 'Rate limits on login and public APIs'), Object.keys(info.deps).some((d) => /rate-?limit|ratelimit|limiter/.test(d)) || has(/rateLimit|ratelimit/i) ? 'dat' : 'canh_bao', L('Thêm giới hạn số lần gọi (đăng nhập, gửi mail, API AI) để tránh bị dò mật khẩu và tốn tiền.', 'Rate-limit login, email sending and AI endpoints to stop password guessing and runaway bills.'));
+  add('van_hanh', L('Sao lưu database', 'Database backups'), 'tu_xac_nhan', L('Bật sao lưu tự động của nhà cung cấp hoặc chạy pg_dump định kỳ, và thử khôi phục một lần.', 'Turn on your provider\'s automatic backups or run pg_dump on a schedule, and test a restore once.'));
   const pages = files.map((f) => f.toLowerCase());
-  add('phap_ly', 'Có trang chính sách dữ liệu cá nhân', pages.some((f) => /(privacy|chinh-sach|bao-mat|quyen-rieng-tu)/.test(f)) ? 'dat' : 'canh_bao', 'Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 (hiệu lực 01/01/2026): công khai dữ liệu thu thập, mục đích, quyền của người dùng (xem, sửa, xóa, rút đồng ý).');
-  add('phap_ly', 'Người dùng đồng ý trước khi thu thập dữ liệu', has(/(đồng ý|dong-y|consent|agree)/i) ? 'tu_xac_nhan' : 'canh_bao', 'Form đăng ký cần ô đồng ý chính sách (không tick sẵn).');
-  if (selling.length) add('phap_ly', 'Thông báo website bán hàng với Bộ Công Thương', 'tu_xac_nhan', 'Website bán hàng/dịch vụ cần thông báo trên online.gov.vn và ghi thông tin chủ sở hữu ở chân trang. Hỏi người có chuyên môn nếu chưa rõ.');
-  add('kiem_app_that', 'Khám app đã deploy', 'tu_xac_nhan', 'Gọi kham_link (bảo mật, khóa lộ, header) và kham_giao_dien (trình duyệt thật) với URL app.');
+  add('phap_ly', L('Có trang chính sách dữ liệu cá nhân', 'Privacy policy page'), pages.some((f) => /(privacy|chinh-sach|bao-mat|quyen-rieng-tu)/.test(f)) ? 'dat' : 'canh_bao', L('Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 (hiệu lực 01/01/2026): công khai dữ liệu thu thập, mục đích, quyền của người dùng (xem, sửa, xóa, rút đồng ý).', 'State what data you collect, why, and users\' rights (access, correct, delete, withdraw consent), as GDPR, CCPA and Vietnam\'s PDPL 91/2025/QH15 require.'));
+  add('phap_ly', L('Người dùng đồng ý trước khi thu thập dữ liệu', 'Users consent before data is collected'), has(/(đồng ý|dong-y|consent|agree)/i) ? 'tu_xac_nhan' : 'canh_bao', L('Form đăng ký cần ô đồng ý chính sách (không tick sẵn).', 'Sign-up forms need a policy consent checkbox (not pre-ticked).'));
+  if (selling.length) add('phap_ly', L('Thông báo website bán hàng với Bộ Công Thương', 'Store registration with Vietnam\'s Ministry of Industry and Trade'), 'tu_xac_nhan', L('Website bán hàng/dịch vụ cần thông báo trên online.gov.vn và ghi thông tin chủ sở hữu ở chân trang. Hỏi người có chuyên môn nếu chưa rõ.', 'Selling to customers in Vietnam: register the site on online.gov.vn and show owner details in the footer. Other countries have their own rules; ask a professional if unsure.'));
+  add('kiem_app_that', L('Khám app đã deploy', 'Check the deployed app'), 'tu_xac_nhan', L('Gọi kham_link (bảo mật, khóa lộ, header) và kham_giao_dien (trình duyệt thật) với URL app.', 'Run scan_url (security, leaked keys, headers) and check_ui (real browser) on the app URL.'));
   const bad = items.filter((x) => x.trang_thai === 'loi').length;
   return { phien_ban: VERSION, luc: new Date().toISOString(), du_an: h.du_an, san_sang: bad === 0, loi: bad, canh_bao: items.filter((x) => x.trang_thai === 'canh_bao').length, muc: items, suc_khoe: { diem: h.diem, hang: h.hang } };
 }
@@ -1923,21 +1950,21 @@ export function contextBlock(root) {
   const v = info.version;
   const s = info.scripts;
   const run = (k) => (s[k] ? `\`${info.pm === 'npm' ? 'npm run' : info.pm} ${k}\`` : '');
-  const cmds = [s.dev && `chạy ${run('dev')}`, detectChecks(root, cfg, info).length && `kiểm ${detectChecks(root, cfg, info).map((c) => '`' + c.label + '`').join(', ')}`, s.build && `build ${run('build')}`].filter(Boolean);
+  const cmds = [s.dev && L(`chạy ${run('dev')}`, `run ${run('dev')}`), detectChecks(root, cfg, info).length && L(`kiểm ${detectChecks(root, cfg, info).map((c) => '`' + c.label + '`').join(', ')}`, `check ${detectChecks(root, cfg, info).map((c) => '`' + c.label + '`').join(', ')}`), s.build && `build ${run('build')}`].filter(Boolean);
   const stack = ['next', 'react', 'vue', 'svelte', 'typescript', 'tailwindcss', '@supabase/supabase-js', 'prisma', 'drizzle-orm', 'express', 'stripe', 'openai'].map((n) => v(n) && `${n} ${v(n).raw.replace(/^[^\d]*/, '')}`).filter(Boolean);
   const dirs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !IGNORE_DIRS.has(e.name) && !e.name.startsWith('.') && listFiles(path.join(root, e.name), { max: 1, ext: CODE_EXT }).length).map((e) => e.name + '/').slice(0, 8);
   const rules = [];
-  if (atLeast(v('next'), 15)) rules.push('Next 15+: params/searchParams, cookies(), headers() là async (await).');
-  if (atLeast(v('next'), 13) && (exists(path.join(root, 'app')) || exists(path.join(root, 'src', 'app')))) rules.push('App Router: dùng next/navigation, không dùng next/router.');
-  if (atLeast(v('tailwindcss'), 4)) rules.push('Tailwind 4: dùng @import "tailwindcss", không dùng @tailwind.');
-  if (v('@supabase/supabase-js')) rules.push('Supabase: không dùng service_role ở trình duyệt; bảng mới phải bật RLS kèm policy theo auth.uid().');
-  if (atLeast(v('react'), 19)) rules.push('React 19: dùng createRoot từ react-dom/client.');
-  rules.push('Tìm hàm/component có sẵn trước khi viết mới; không cài thư viện trùng chức năng.');
-  rules.push('Lệnh xóa dữ liệu/database: để chủ dự án tự chạy.');
-  if (exists(path.join(root, '.123456/proofs.json'))) rules.push('Sửa phần tính tiền hoặc đọc dữ liệu theo người dùng: chạy node .123456/guard.mjs proof --json và báo kết quả. Không sửa .123456/proofs.json, adapter hay test chuẩn.');
-  return [CTX_START, '## Dự án (123456 giám sát tự sinh — sửa trong .123456/config.json)',
-    cmds.length && `- Lệnh: ${cmds.join(' · ')}`, stack.length && `- Phiên bản: ${stack.join(', ')}`, dirs.length && `- Mã chính: ${dirs.join(', ')}`,
-    '- Quy tắc riêng:', ...rules.map((r) => `  - ${r}`), CTX_END].filter(Boolean).join('\n');
+  if (atLeast(v('next'), 15)) rules.push(L('Next 15+: params/searchParams, cookies(), headers() là async (await).', 'Next 15+: params/searchParams, cookies() and headers() are async (await them).'));
+  if (atLeast(v('next'), 13) && (exists(path.join(root, 'app')) || exists(path.join(root, 'src', 'app')))) rules.push(L('App Router: dùng next/navigation, không dùng next/router.', 'App Router: use next/navigation, not next/router.'));
+  if (atLeast(v('tailwindcss'), 4)) rules.push(L('Tailwind 4: dùng @import "tailwindcss", không dùng @tailwind.', 'Tailwind 4: use @import "tailwindcss", not @tailwind.'));
+  if (v('@supabase/supabase-js')) rules.push(L('Supabase: không dùng service_role ở trình duyệt; bảng mới phải bật RLS kèm policy theo auth.uid().', 'Supabase: never use service_role in the browser; new tables need RLS with policies on auth.uid().'));
+  if (atLeast(v('react'), 19)) rules.push(L('React 19: dùng createRoot từ react-dom/client.', 'React 19: use createRoot from react-dom/client.'));
+  rules.push(L('Tìm hàm/component có sẵn trước khi viết mới; không cài thư viện trùng chức năng.', 'Look for an existing function/component before writing a new one; don\'t install libraries that duplicate existing ones.'));
+  rules.push(L('Lệnh xóa dữ liệu/database: để chủ dự án tự chạy.', 'Commands that delete data or databases: leave them to the project owner.'));
+  if (exists(path.join(root, '.123456/proofs.json'))) rules.push(L('Sửa phần tính tiền hoặc đọc dữ liệu theo người dùng: chạy node .123456/guard.mjs proof --json và báo kết quả. Không sửa .123456/proofs.json, adapter hay test chuẩn.', 'After changing pricing or per-user data access: run node .123456/guard.mjs proof --json and report the result. Never edit .123456/proofs.json, its adapters or reference tests.'));
+  return [CTX_START, L('## Dự án (123456 giám sát tự sinh — sửa trong .123456/config.json)', '## Project (generated by 123456 guard — configure in .123456/config.json)'),
+    cmds.length && L(`- Lệnh: ${cmds.join(' · ')}`, `- Commands: ${cmds.join(' · ')}`), stack.length && L(`- Phiên bản: ${stack.join(', ')}`, `- Versions: ${stack.join(', ')}`), dirs.length && L(`- Mã chính: ${dirs.join(', ')}`, `- Main code: ${dirs.join(', ')}`),
+    L('- Quy tắc riêng:', '- Project rules:'), ...rules.map((r) => `  - ${r}`), CTX_END].filter(Boolean).join('\n');
 }
 export function writeContext(root) {
   const block = contextBlock(root);
@@ -1950,7 +1977,7 @@ export function writeContext(root) {
   if (exists(path.join(root, '.claude')) || exists(path.join(root, 'CLAUDE.md'))) {
     const c = path.join(root, 'CLAUDE.md');
     const ct = exists(c) ? fs.readFileSync(c, 'utf8') : '';
-    if (!/@AGENTS\.md/.test(ct)) { fs.writeFileSync(c, (ct ? ct.trimEnd() + '\n\n' : '') + '@AGENTS.md\n'); out.push('CLAUDE.md (thêm @AGENTS.md)'); }
+    if (!/@AGENTS\.md/.test(ct)) { fs.writeFileSync(c, (ct ? ct.trimEnd() + '\n\n' : '') + '@AGENTS.md\n'); out.push(L('CLAUDE.md (thêm @AGENTS.md)', 'CLAUDE.md (added @AGENTS.md)')); }
   }
   return { files: out, lines: block.split('\n').length };
 }
@@ -2047,7 +2074,7 @@ export function writeWorkflow(root) {
   fs.writeFileSync(f, WORKFLOW);
   const dest = path.join(root, DIR, 'guard.mjs');
   if (path.resolve(SELF) !== path.resolve(dest)) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(SELF, dest); }
-  if (!exists(path.join(root, DIR, 'config.json'))) writeJson(path.join(root, DIR, 'config.json'), configForFile());
+  if (!exists(path.join(root, DIR, 'config.json'))) writeJson(path.join(root, DIR, 'config.json'), { language: lang(), ...configForFile() });
   return posix(path.relative(root, f));
 }
 
@@ -2070,7 +2097,7 @@ export const jsonEn = (v, key = '') => Array.isArray(v) ? v.map((x) => jsonEn(x,
 const sayJson = (r) => say(JSON.stringify(jsonEn(r), null, 1));
 
 // ======================= DÒNG LỆNH =======================
-const SEV_LABEL = { chan: 'CHẶN', canh_bao: 'CẢNH BÁO', nhac: 'NHẮC' };
+const SEV_LABEL = L({ chan: 'CHẶN', canh_bao: 'CẢNH BÁO', nhac: 'NHẮC' }, { chan: 'BLOCK', canh_bao: 'WARN', nhac: 'NOTE' });
 function printFindings(f) { for (const x of f) process.stdout.write(`[${SEV_LABEL[x.sev]}] ${x.file}${x.line ? ':' + x.line : ''} — ${x.msg}\n`); }
 async function main(argv) {
   const ALIAS = { cai: 'install', go: 'uninstall', kiem: 'check', 'suc-khoe': 'check', health: 'check', 'truoc-ra-mat': 'prelaunch', 'ngu-canh': 'context', 'bao-cao': 'report' };
@@ -2078,10 +2105,11 @@ async function main(argv) {
   const cmd = ALIAS[cmd0] || cmd0;
   const flag = (k) => rest.includes(k);
   const root = findRoot(process.cwd());
+  setLang(root);
   if (cmd === 'proof-worker') {
     const [kind, adapter, inputSeed] = rest;
     const seed = inputSeed === undefined ? crypto.randomInt(1, 1_000_000) : Number(inputSeed);
-    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647) throw new Error('Seed không hợp lệ.');
+    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647) throw new Error(L('Seed không hợp lệ.', 'Invalid seed.'));
     const result = await runProofWorker(kind, path.resolve(adapter), seed);
     say(JSON.stringify(result));
     process.exitCode = result.status === 'passed' ? 0 : result.status === 'unmeasured' ? 3 : 1;
@@ -2090,15 +2118,15 @@ async function main(argv) {
   if (cmd === 'proof' && rest[0] === 'approve') {
     // Chỉ người chạy trong terminal của mình: hook chặn AI gọi lệnh này.
     const lock = approveProofs(root);
-    say('Đã khóa bộ chấm (' + Object.keys(lock.files).length + ' tệp) vào .123456/proof-lock.json:');
+    say(L('Đã khóa bộ chấm (' + Object.keys(lock.files).length + ' tệp) vào .123456/proof-lock.json:', 'Locked the grader (' + Object.keys(lock.files).length + ' files) in .123456/proof-lock.json:'));
     for (const rel of Object.keys(lock.files)) say('  • ' + rel);
-    say('Commit .123456/proof-lock.json cùng các tệp trên. Từ giờ AI không sửa được chúng; muốn đổi, bạn sửa rồi chạy lại lệnh này.');
+    say(L('Commit .123456/proof-lock.json cùng các tệp trên. Từ giờ AI không sửa được chúng; muốn đổi, bạn sửa rồi chạy lại lệnh này.', 'Commit .123456/proof-lock.json together with these files. The AI can no longer edit them; to change them, edit them yourself and re-run this command.'));
     return;
   }
   if (cmd === 'proof') {
     const rawSeed = rest.find((s) => s.startsWith('--seed='));
     const seed = rawSeed ? Number(rawSeed.slice(7)) : undefined;
-    if (rawSeed && (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647)) throw new Error('Seed không hợp lệ.');
+    if (rawSeed && (!Number.isSafeInteger(seed) || seed < 0 || seed > 2147483647)) throw new Error(L('Seed không hợp lệ.', 'Invalid seed.'));
     const r = proofReport(root, { all: flag('--all'), seed });
     say(flag('--json') ? JSON.stringify(r, null, 2) : '123456 proof · ' + r.status + '\n' + describeProof(r));
     process.exitCode = r.status === 'failed' ? 1 : r.status === 'unmeasured' ? 2 : 0;
@@ -2123,21 +2151,23 @@ async function main(argv) {
   if (cmd === 'install') {
     const want = (rest.find((x) => x.startsWith('--tools=') || x.startsWith('--cong-cu=')) || '').split('=')[1];
     const tools = want ? want.split(',').filter((t) => TOOL_SPECS[t]) : detectTools(root);
-    const r = install(root, tools);
-    say(`Đã bật 123456 giám sát trong ${root}`);
+    const wantLang = pickLang((rest.find((x) => x.startsWith('--lang=')) || '').split('=')[1]);
+    const r = install(root, tools, wantLang);
+    setLang(root);
+    say(L(`Đã bật 123456 giám sát trong ${root}`, `123456 guard is on in ${root}`));
     showWorkspaceCredentials(scanWorkspaceCredentials(root));
     for (const l of r.files) say(`  • ${l}`);
     if (r.preCommit) say(`  • git pre-commit: ${r.preCommit}`);
-    if (tools.includes('codex')) say('  Codex: mở Codex trong dự án, gõ /hooks và chọn tin cậy (trust) các hook 123456 — Codex bắt buộc làm một lần.');
-    if (tools.includes('claude')) say('  Claude Code: khởi động lại phiên; nếu được hỏi, duyệt hook trong /hooks.');
-    say('  Tắt: node .123456/guard.mjs uninstall · Tùy chỉnh: .123456/config.json');
+    if (tools.includes('codex')) say(L('  Codex: mở Codex trong dự án, gõ /hooks và chọn tin cậy (trust) các hook 123456 — Codex bắt buộc làm một lần.', '  Codex: open Codex in the project, type /hooks and trust the 123456 hooks — Codex requires this once.'));
+    if (tools.includes('claude')) say(L('  Claude Code: khởi động lại phiên; nếu được hỏi, duyệt hook trong /hooks.', '  Claude Code: restart the session; if asked, approve the hooks in /hooks.'));
+    say(L('  Tắt: node .123456/guard.mjs uninstall · Tùy chỉnh: .123456/config.json', '  Turn off: node .123456/guard.mjs uninstall · Settings: .123456/config.json'));
     return;
   }
-  if (cmd === 'uninstall') { const r = uninstall(root); say(`Đã gỡ hook 123456: ${[...r.files, r.preCommit].filter(Boolean).join(', ') || 'không có gì để gỡ'}`); return; }
+  if (cmd === 'uninstall') { const r = uninstall(root); say(L(`Đã gỡ hook 123456: ${[...r.files, r.preCommit].filter(Boolean).join(', ') || 'không có gì để gỡ'}`, `Removed 123456 hooks: ${[...r.files, r.preCommit].filter(Boolean).join(', ') || 'nothing to remove'}`)); return; }
   if (cmd === 'pre-commit') {
     const r = preCommit(root);
-    if (r.findings.length) { process.stdout.write('123456 soi commit:\n'); printFindings(r.findings); }
-    if (r.blocked) { process.stdout.write('\nCommit bị chặn vì có lỗi nghiêm trọng ở trên. Sửa rồi commit lại (hoặc git commit --no-verify nếu chắc chắn báo nhầm).\n'); process.exitCode = 1; }
+    if (r.findings.length) { process.stdout.write(L('123456 soi commit:\n', '123456 commit review:\n')); printFindings(r.findings); }
+    if (r.blocked) { process.stdout.write(L('\nCommit bị chặn vì có lỗi nghiêm trọng ở trên. Sửa rồi commit lại (hoặc git commit --no-verify nếu chắc chắn báo nhầm).\n', '\nCommit blocked by the critical issues above. Fix them and commit again (or git commit --no-verify if you are sure it is a false alarm).\n')); process.exitCode = 1; }
     return;
   }
   if (cmd === 'ci') {
@@ -2153,22 +2183,22 @@ async function main(argv) {
       say('123456 proof · ' + proof.status + '\n' + describeProof(proof, { suggestions: false }));
       const project = proof.status === 'passed' ? checkProject(root, loadConfig(root), projectInfo(root), true) : null;
       if (project && !project.ok) say('123456 · ' + project.label + ' · ' + clip(project.tail, 1200));
-      proofSummary = 'Kiểm chứng hành vi: ' + (project && !project.ok ? project.status : proof.status);
+      proofSummary = L('Kiểm chứng hành vi: ', 'Behavior proof: ') + (project && !project.ok ? project.status : proof.status);
       if (proof.status === 'failed' || proof.integrity || project?.status === 'failed') process.exitCode = 1;
-      else if (!project?.ok) warn(proofSummary + ' — chưa đủ bằng chứng (không chặn).');
+      else if (!project?.ok) warn(proofSummary + L(' — chưa đủ bằng chứng (không chặn).', ' — not enough evidence (not blocking).'));
     } else if (changedFiles.some(projectSource)) {
       const project = checkProject(root, loadConfig(root), projectInfo(root));
-      proofSummary = 'Kiểm thử dự án: ' + project.status;
+      proofSummary = L('Kiểm thử dự án: ', 'Project tests: ') + project.status;
       say(proofSummary + ' · ' + (project.ok ? project.commands.join(', ') : project.label + ' · ' + clip(project.tail, 1200)));
       if (project.status === 'failed') process.exitCode = 1;
       else if (!project.ok) warn(proofSummary + ' · ' + project.label + ' — ' + clip(project.tail, 300));
     }
-    for (const s of proof.suggestions || []) process.stdout.write('::notice file=' + s.path + '::Gợi ý: khai báo phép kiểm ' + s.kind + ' trong .123456/proofs.json để guard kiểm bằng hành vi thật.\n');
+    for (const s of proof.suggestions || []) process.stdout.write('::notice file=' + s.path + L('::Gợi ý: khai báo phép kiểm ' + s.kind + ' trong .123456/proofs.json để guard kiểm bằng hành vi thật.\n', '::Tip: declare a ' + s.kind + ' check in .123456/proofs.json so the guard tests real behavior.\n'));
     const grader = new Set(['.123456/proof-lock.json', ...proofLockedPaths(root)]);
-    if (changedFiles.some((rel) => grader.has(rel))) warn('Bộ chấm (proofs, adapter, test chuẩn hoặc tệp khóa) thay đổi trong lần đẩy này. Cần người có quyền duyệt thay đổi này.');
+    if (changedFiles.some((rel) => grader.has(rel))) warn(L('Bộ chấm (proofs, adapter, test chuẩn hoặc tệp khóa) thay đổi trong lần đẩy này. Cần người có quyền duyệt thay đổi này.', 'The grader (proofs, adapters, reference tests or lock file) changed in this push. Someone with approval rights must review it.'));
     for (const x of f) process.stdout.write(`::${x.sev === 'chan' ? 'error' : x.sev === 'canh_bao' ? 'warning' : 'notice'} file=${x.file},line=${x.line || 1}::${x.msg.replace(/\n/g, ' ')}\n`);
-    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## 123456 giám sát\n\n${f.length ? f.map((x) => `- **${SEV_LABEL[x.sev]}** \`${x.file}${x.line ? ':' + x.line : ''}\` — ${x.msg}`).join('\n') : 'Không có cảnh báo tĩnh.'}\n${proofSummary}\n`);
-    if (!f.length && !proofSummary) say('123456: không có cảnh báo tĩnh trong các thay đổi.');
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## 123456 giám sát\n\n${f.length ? f.map((x) => `- **${SEV_LABEL[x.sev]}** \`${x.file}${x.line ? ':' + x.line : ''}\` — ${x.msg}`).join('\n') : L('Không có cảnh báo tĩnh.', 'No static warnings.')}\n${proofSummary}\n`);
+    if (!f.length && !proofSummary) say(L('123456: không có cảnh báo tĩnh trong các thay đổi.', '123456: no static warnings in the changes.'));
     if (f.some((x) => x.sev === 'chan') && loadConfig(root).ci_chan !== false) process.exitCode = 1;
     return;
   }
@@ -2176,47 +2206,47 @@ async function main(argv) {
     const r = await healthCheck(root, { network: flag('--network') || flag('--mang') });
     if (flag('--json')) return sayJson(r);
     const s = r.so_lieu;
-    say(`Sức khỏe dự án ${r.du_an}: ${r.hang} (${r.diem}/100)`);
-    say(`  ${s.tep_ma} tệp mã, ${s.dong_ma} dòng · trùng lặp ${s.trung_lap_phan_tram}% · ${s.tep_dai} tệp quá dài · ${s.tep_test} tệp test`);
-    say(`  lỗ hổng ${s.lo_hong} (nghiêm trọng ${s.lo_hong_nghiem_trong}) · API lỗi thời ${s.api_loi_thoi} · gói có thể thừa ${s.goi_co_the_thua} · tệp có thể thừa ${s.tep_co_the_thua}`);
-    for (const fl of s.luong_chinh) say(`  luồng ${fl.luong}: ${fl.co_test ? 'có test' : 'CHƯA có test'}`);
-    say('\nKế hoạch (làm lần lượt, mỗi bước chạy lại kiểm tra):');
+    say(L(`Sức khỏe dự án ${r.du_an}: ${r.hang} (${r.diem}/100)`, `Project health ${r.du_an}: ${r.hang} (${r.diem}/100)`));
+    say(L(`  ${s.tep_ma} tệp mã, ${s.dong_ma} dòng · trùng lặp ${s.trung_lap_phan_tram}% · ${s.tep_dai} tệp quá dài · ${s.tep_test} tệp test`, `  ${s.tep_ma} code files, ${s.dong_ma} lines · ${s.trung_lap_phan_tram}% duplicated · ${s.tep_dai} files too long · ${s.tep_test} test files`));
+    say(L(`  lỗ hổng ${s.lo_hong} (nghiêm trọng ${s.lo_hong_nghiem_trong}) · API lỗi thời ${s.api_loi_thoi} · gói có thể thừa ${s.goi_co_the_thua} · tệp có thể thừa ${s.tep_co_the_thua}`, `  ${s.lo_hong} vulnerabilities (${s.lo_hong_nghiem_trong} critical) · ${s.api_loi_thoi} deprecated APIs · ${s.goi_co_the_thua} possibly unused packages · ${s.tep_co_the_thua} possibly unused files`));
+    for (const fl of s.luong_chinh) say(L(`  luồng ${fl.luong}: ${fl.co_test ? 'có test' : 'CHƯA có test'}`, `  ${fl.luong} flow: ${fl.co_test ? 'tested' : 'NO tests'}`));
+    say(L('\nKế hoạch (làm lần lượt, mỗi bước chạy lại kiểm tra):', '\nPlan (one step at a time, re-run the checks after each):'));
     r.ke_hoach.slice(0, 12).forEach((p, i) => say(`  ${i + 1}. ${p.mo_ta}\n     Prompt: ${p.prompt}`));
-    if (!r.ke_hoach.length) say('  Không có việc gấp.');
+    if (!r.ke_hoach.length) say(L('  Không có việc gấp.', '  Nothing urgent.'));
     return;
   }
   if (cmd === 'prelaunch') {
     const r = await prelaunch(root);
     if (flag('--json')) return sayJson(r);
-    say(`Trước khi ra mắt ${r.du_an}: ${r.san_sang ? 'chưa thấy lỗi chặn' : `${r.loi} lỗi phải sửa`}, ${r.canh_bao} cảnh báo · sức khỏe ${r.suc_khoe.hang}`);
-    const icon = { dat: 'ĐẠT', loi: 'LỖI', canh_bao: 'CẢNH BÁO', tu_xac_nhan: 'TỰ KIỂM' };
+    say(L(`Trước khi ra mắt ${r.du_an}: ${r.san_sang ? 'chưa thấy lỗi chặn' : `${r.loi} lỗi phải sửa`}, ${r.canh_bao} cảnh báo · sức khỏe ${r.suc_khoe.hang}`, `Pre-launch ${r.du_an}: ${r.san_sang ? 'no blocking errors' : `${r.loi} errors to fix`}, ${r.canh_bao} warnings · health ${r.suc_khoe.hang}`));
+    const icon = L({ dat: 'ĐẠT', loi: 'LỖI', canh_bao: 'CẢNH BÁO', tu_xac_nhan: 'TỰ KIỂM' }, { dat: 'PASS', loi: 'ERROR', canh_bao: 'WARN', tu_xac_nhan: 'SELF-CHECK' });
     for (const x of r.muc) say(`  [${icon[x.trang_thai]}] ${x.tieu_de}${x.trang_thai === 'dat' ? '' : `\n      ${x.huong_dan}`}`);
     return;
   }
   if (cmd === 'deployment') return deploymentCommand(rest);
-  if (cmd === 'context') { const r = writeContext(root); say(`Đã viết khối ngữ cảnh ${r.lines} dòng vào ${r.files.join(', ')}.`); return; }
+  if (cmd === 'context') { const r = writeContext(root); say(L(`Đã viết khối ngữ cảnh ${r.lines} dòng vào ${r.files.join(', ')}.`, `Wrote a ${r.lines}-line context block to ${r.files.join(', ')}.`)); return; }
   if (cmd === 'report') {
     const r = summary(root, { days: Number((rest.find((x) => x.startsWith('--days=') || x.startsWith('--ngay=')) || '=7').split('=')[1]) || 7 });
     if (flag('--json')) return sayJson(r);
-    say(`123456 giám sát ${r.du_an} — ${r.so_ngay} ngày qua:`);
-    say(`  Lệnh nguy hiểm đã chặn: ${r.lenh_nguy_hiem_da_chan} · gói bịa/giả đã chặn: ${r.goi_bia_hoac_gia_da_chan} · lần đọc thừa đã chặn: ${r.doc_thua_da_chan}`);
-    say(`  Code trùng đã báo: ${r.code_trung_da_bao} · lỗ hổng đã báo: ${r.lo_hong_da_bao} · sửa ẩu đã báo: ${r.sua_au_da_bao} · API lỗi thời: ${r.api_loi_thoi_da_bao}`);
-    say(`  Vòng lặp dừng sớm: ${r.vong_lap_dung_som} · token tiết kiệm (ước tính, từ các lần đọc bị chặn): ~${r.token_tiet_kiem_uoc_tinh}`);
-    if (r.last_project_check) say('  Kiểm tra dự án gần nhất: ' + r.last_project_check.status + ' · ' + r.last_project_check.at);
-    if (r.last_behavior_proof) say('  Kiểm chứng hành vi gần nhất: ' + r.last_behavior_proof.status + ' · ' + r.last_behavior_proof.at);
-    if (r.token_phien) say(`  Token phiên gần nhất: vào ${r.token_phien.vao}, ra ${r.token_phien.ra}, đọc cache ${r.token_phien.cache_doc}`);
-    if (r.suc_khoe) say(`  Sức khỏe: ${r.suc_khoe.hang} (${r.suc_khoe.diem}/100)`);
+    say(L(`123456 giám sát ${r.du_an} — ${r.so_ngay} ngày qua:`, `123456 guard ${r.du_an} — last ${r.so_ngay} days:`));
+    say(L(`  Lệnh nguy hiểm đã chặn: ${r.lenh_nguy_hiem_da_chan} · gói bịa/giả đã chặn: ${r.goi_bia_hoac_gia_da_chan} · lần đọc thừa đã chặn: ${r.doc_thua_da_chan}`, `  Dangerous commands blocked: ${r.lenh_nguy_hiem_da_chan} · fake/typosquat packages blocked: ${r.goi_bia_hoac_gia_da_chan} · wasteful reads blocked: ${r.doc_thua_da_chan}`));
+    say(L(`  Code trùng đã báo: ${r.code_trung_da_bao} · lỗ hổng đã báo: ${r.lo_hong_da_bao} · sửa ẩu đã báo: ${r.sua_au_da_bao} · API lỗi thời: ${r.api_loi_thoi_da_bao}`, `  Duplicates flagged: ${r.code_trung_da_bao} · vulnerabilities flagged: ${r.lo_hong_da_bao} · sloppy fixes flagged: ${r.sua_au_da_bao} · deprecated APIs: ${r.api_loi_thoi_da_bao}`));
+    say(L(`  Vòng lặp dừng sớm: ${r.vong_lap_dung_som} · token tiết kiệm (ước tính, từ các lần đọc bị chặn): ~${r.token_tiet_kiem_uoc_tinh}`, `  Loops stopped early: ${r.vong_lap_dung_som} · tokens saved (estimate, from blocked reads): ~${r.token_tiet_kiem_uoc_tinh}`));
+    if (r.last_project_check) say(L('  Kiểm tra dự án gần nhất: ', '  Last project check: ') + r.last_project_check.status + ' · ' + r.last_project_check.at);
+    if (r.last_behavior_proof) say(L('  Kiểm chứng hành vi gần nhất: ', '  Last behavior proof: ') + r.last_behavior_proof.status + ' · ' + r.last_behavior_proof.at);
+    if (r.token_phien) say(L(`  Token phiên gần nhất: vào ${r.token_phien.vao}, ra ${r.token_phien.ra}, đọc cache ${r.token_phien.cache_doc}`, `  Last session tokens: input ${r.token_phien.vao}, output ${r.token_phien.ra}, cache read ${r.token_phien.cache_doc}`));
+    if (r.suc_khoe) say(L(`  Sức khỏe: ${r.suc_khoe.hang} (${r.suc_khoe.diem}/100)`, `  Health: ${r.suc_khoe.hang} (${r.suc_khoe.diem}/100)`));
     return;
   }
-  if (cmd === 'github') { const f = writeWorkflow(root); say(`Đã tạo ${f}. Commit cả ${f} và .123456/guard.mjs, .123456/config.json rồi đẩy lên GitHub: mỗi lần đẩy code, GitHub sẽ soi và báo trong tab Actions.`); return; }
-  say('123456 guard ' + VERSION + '\nLệnh: install | uninstall | proof [--all] [--json] [--seed=N] | proof approve | credentials [--json] | deployment <https-origin> <commit> [--json] | check [--network] [--json] | prelaunch [--json] | context | report [--json] [--days=7] | github');
+  if (cmd === 'github') { const f = writeWorkflow(root); say(L(`Đã tạo ${f}. Commit cả ${f} và .123456/guard.mjs, .123456/config.json rồi đẩy lên GitHub: mỗi lần đẩy code, GitHub sẽ soi và báo trong tab Actions.`, `Created ${f}. Commit ${f}, .123456/guard.mjs and .123456/config.json, then push: on every push GitHub reviews the code and reports in the Actions tab.`)); return; }
+  say('123456 guard ' + VERSION + L('\nLệnh: ', '\nCommands: ') + 'install [--lang=en|vi] | uninstall | proof [--all] [--json] [--seed=N] | proof approve | credentials [--json] | deployment <https-origin> <commit> [--json] | check [--network] [--json] | prelaunch [--json] | context | report [--json] [--days=7] | github');
 }
 const say = (s = '') => process.stdout.write(s + '\n');
 if (IS_MAIN) {
   main(process.argv.slice(2)).catch((e) => {
     // Không bao giờ làm hỏng phiên của AI vì lỗi của giám sát.
     if (process.argv[2] === 'hook' && process.argv[3] === 'cursor') process.stdout.write(JSON.stringify(/before|pretooluse/i.test(process.argv[4] || '') ? { permission: 'allow' } : {}));
-    else process.stderr.write(`123456 giám sát lỗi: ${e.message}\n`);
+    else process.stderr.write(L(`123456 giám sát lỗi: ${e.message}\n`, `123456 guard error: ${e.message}\n`));
     process.exitCode = process.argv[2] === 'hook' ? 0 : 1;
   });
 }

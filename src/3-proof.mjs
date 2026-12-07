@@ -12,8 +12,8 @@ export const proofChecks = Object.freeze({
   record: Object.freeze(['own-record', 'other-view-isolated', 'other-owner-can-read', 'unknown-id']),
 });
 const proofGuide = {
-  price: 'Nối quote({catalog,items}) vào hàm tính tổng thực của dự án. Giữ đúng giá danh mục khi đổi giá hiển thị, đổi đúng số tiền khi đổi số lượng.',
-  record: 'Nối readRecord({records,viewerId,id}) vào hàm đọc thực. Chủ thấy đúng bản ghi và người dùng khác nhận null trên cùng fixture.',
+  price: L('Nối quote({catalog,items}) vào hàm tính tổng thực của dự án. Giữ đúng giá danh mục khi đổi giá hiển thị, đổi đúng số tiền khi đổi số lượng.', 'Wire quote({catalog,items}) to the project\'s real total function. Catalog prices must hold when displayed prices change, and totals must follow quantities.'),
+  record: L('Nối readRecord({records,viewerId,id}) vào hàm đọc thực. Chủ thấy đúng bản ghi và người dùng khác nhận null trên cùng fixture.', 'Wire readRecord({records,viewerId,id}) to the real read function. The owner sees the record and other users get null on the same fixture.'),
 };
 const safeProofPath = (p) => typeof p === 'string' && !!p && !path.isAbsolute(p) && !/[\\:\x00-\x1f]/.test(p) && !p.split('/').some((part) => part === '..' || part === '.');
 function insideProofRoot(root, file) {
@@ -26,7 +26,7 @@ function parseProofConfig(raw) {
     !Object.hasOwn(proofChecks, r?.kind) || !safeProofPath(r.adapter) || !/\.[cm]?js$/.test(r.adapter)
     || (r.tests !== undefined && (!Array.isArray(r.tests) || r.tests.some((p) => !safeProofPath(p) || p.endsWith('/'))))
     || !Array.isArray(r.paths) || !r.paths.length || r.paths.some((p) => !safeProofPath(p) || matchProofPath(r.adapter, p))))
-    throw new Error('Cấu hình proofs.json cần kind, paths và adapter JS hợp lệ.');
+    throw new Error(L('Cấu hình proofs.json cần kind, paths và adapter JS hợp lệ.', 'proofs.json needs a valid kind, paths and JS adapter.'));
   return doc.rules;
 }
 const matchProofPath = (rel, p) => rel === p || (p.endsWith('/') && rel.startsWith(p));
@@ -59,7 +59,7 @@ const proofEnvError = /ERR_ACCESS_DENIED|has been restricted|ECONNREFUSED|ENOTFO
 function proofError(e) {
   let msg = String(e?.message ?? e ?? 'error').split('\n')[0].replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'error';
   msg = msg.replace(/:\/\/[^\s/@]+@/g, '://***@');
-  if (credentialKind(msg)) msg = 'thông báo lỗi có dấu hiệu chứa khóa, đã ẩn';
+  if (credentialKind(msg)) msg = L('thông báo lỗi có dấu hiệu chứa khóa, đã ẩn', 'error message looked like it contained a key, hidden');
   return msg.length > 160 ? msg.slice(0, 159) + '…' : msg;
 }
 export async function runProofWorker(kind, adapter, seed) {
@@ -103,13 +103,13 @@ function executeProof(root, rule, seed, timeout) {
   const ids = proofChecks[rule.kind];
   try {
     if (!insideProofRoot(root, rule.adapter) || !fs.statSync(path.join(root, rule.adapter)).isFile()) throw new Error();
-  } catch { return { status: 'unmeasured', reason: 'Adapter không sẵn sàng trong dự án.' }; }
-  if (timeout < 1) return { status: 'unmeasured', reason: 'Đã hết thời gian nghiệm thu.' };
+  } catch { return { status: 'unmeasured', reason: L('Adapter không sẵn sàng trong dự án.', 'Adapter is not available in the project.') }; }
+  if (timeout < 1) return { status: 'unmeasured', reason: L('Đã hết thời gian nghiệm thu.', 'Out of time for the done check.') };
   // Do not forward API keys or Node preload flags to the adapter process.
   const env = { CI: '1', NODE_ENV: 'test' };
   if (process.platform === 'win32' && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const permission = ['--permission', '--experimental-permission'].find((f) => process.allowedNodeEnvironmentFlags.has(f));
-  if (!permission) return { status: 'unmeasured', reason: 'Cần Node có chế độ permission (khuyến nghị 22.13+).' };
+  if (!permission) return { status: 'unmeasured', reason: L('Cần Node có chế độ permission (khuyến nghị 22.13+).', 'Needs a Node version with the permission model (22.13+ recommended).') };
   // macOS: /tmp, /var là liên kết tới /private/...; cho đọc cả đường dẫn gốc lẫn đường dẫn thật để module tải được.
   const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
   const reads = [...new Set([path.resolve(root), real(root), SELF, real(SELF)])].map((p) => '--allow-fs-read=' + p);
@@ -126,10 +126,10 @@ function executeProof(root, rule, seed, timeout) {
     const envOnly = report.checks.every((c) => typeof c.error === 'string' && c.env === true);
     if ((passed ? 0 : envOnly ? 3 : 1) !== r.status) throw new Error();
     const checks = report.checks.map(({ id, passed, error }) => ({ id, passed, ...(typeof error === 'string' && { error: clip(error, 160) }) }));
-    if (r.status === 3) return { status: 'unmeasured', checks, seed, reason: 'Hàm ném lỗi môi trường ở mọi phép kiểm (' + checks[0].error + '). Adapter cần dữ liệu giả trong bộ nhớ: guard không truyền biến môi trường, không ghi tệp và không dùng database thật.' };
+    if (r.status === 3) return { status: 'unmeasured', checks, seed, reason: L('Hàm ném lỗi môi trường ở mọi phép kiểm (' + checks[0].error + '). Adapter cần dữ liệu giả trong bộ nhớ: guard không truyền biến môi trường, không ghi tệp và không dùng database thật.', 'The function threw an environment error on every check (' + checks[0].error + '). The adapter needs in-memory fake data: the guard passes no environment variables, writes no files and uses no real database.') };
     return { status: passed ? 'passed' : 'failed', checks, seed };
   } catch {
-    return { status: 'unmeasured', reason: r.error?.code === 'ETIMEDOUT' ? 'Adapter hết thời gian.' : 'Adapter chưa trả đủ phép kiểm. Kiểm tra export và môi trường chạy.' };
+    return { status: 'unmeasured', reason: r.error?.code === 'ETIMEDOUT' ? L('Adapter hết thời gian.', 'Adapter timed out.') : L('Adapter chưa trả đủ phép kiểm. Kiểm tra export và môi trường chạy.', 'Adapter did not return every check. Check its exports and runtime.') };
   }
 }
 
@@ -158,12 +158,12 @@ export function proofLockedPaths(root) {
 }
 export function approveProofs(root) {
   const file = path.join(root, proofFile);
-  if (!exists(file)) throw new Error('Chưa có .123456/proofs.json để duyệt.');
+  if (!exists(file)) throw new Error(L('Chưa có .123456/proofs.json để duyệt.', 'No .123456/proofs.json to approve.'));
   const rules = parseProofConfig(readText(file, 100_000));
   const files = {};
   for (const rel of proofLockTargets(rules)) {
     const digest = proofDigest(root, rel);
-    if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Không đọc được ' + rel + ' (' + digest + ').');
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error(L('Không đọc được ', 'Cannot read ') + rel + ' (' + digest + ').');
     files[rel] = digest;
   }
   const lock = { version: 1, approved_at: new Date().toISOString(), files };
@@ -200,28 +200,28 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
   const prefix = (git(root, ['rev-parse', '--show-prefix']) || '').trimEnd();
   try {
     if (exists(file)) {
-      if (!insideProofRoot(root, proofFile)) return unmeasured('proofs.json phải nằm trong dự án.');
+      if (!insideProofRoot(root, proofFile)) return unmeasured(L('proofs.json phải nằm trong dự án.', 'proofs.json must be inside the project.'));
       const current = readText(file, 100_000);
       if (ci && current !== git(root, ['show', 'HEAD:' + prefix + proofFile]))
-        return unmeasured('CI cần .123456/proofs.json đã commit và khớp với checkout.', { integrity: true });
+        return unmeasured(L('CI cần .123456/proofs.json đã commit và khớp với checkout.', 'CI needs .123456/proofs.json committed and matching the checkout.'), { integrity: true });
       rules = parseProofConfig(current);
     }
     const old = git(root, ['show', ref + ':' + prefix + proofFile]);
     if (old !== null) previousRules = parseProofConfig(old);
-  } catch { return unmeasured('Kiểm tra .123456/proofs.json. Mỗi rule cần kind, paths và tệp adapter JS riêng ngoài paths.', { review: true }); }
-  try { lock = readProofLock(root); } catch { return unmeasured('Tệp khóa ' + proofLockFile + ' hỏng. Chủ dự án chạy lại node .123456/guard.mjs proof approve.', { integrity: true }); }
+  } catch { return unmeasured(L('Kiểm tra .123456/proofs.json. Mỗi rule cần kind, paths và tệp adapter JS riêng ngoài paths.', 'Check .123456/proofs.json. Each rule needs kind, paths and its own JS adapter file outside paths.'), { review: true }); }
+  try { lock = readProofLock(root); } catch { return unmeasured(L('Tệp khóa ' + proofLockFile + ' hỏng. Chủ dự án chạy lại node .123456/guard.mjs proof approve.', 'Lock file ' + proofLockFile + ' is broken. The project owner re-runs node .123456/guard.mjs proof approve.'), { integrity: true }); }
   if (lock) {
     if (ci && readText(path.join(root, proofLockFile), 200_000) !== git(root, ['show', 'HEAD:' + prefix + proofLockFile]))
-      return unmeasured('CI cần ' + proofLockFile + ' đã commit và khớp với checkout.', { integrity: true });
+      return unmeasured(L('CI cần ' + proofLockFile + ' đã commit và khớp với checkout.', 'CI needs ' + proofLockFile + ' committed and matching the checkout.'), { integrity: true });
     const changedGrader = proofLockDiff(root, rules, lock);
-    if (changedGrader.length) return { ...unmeasured('Bộ chấm khác bản chủ dự án đã duyệt: ' + changedGrader.join(', ') + '. Hoàn lại các tệp này, hoặc để chủ dự án xem lại rồi tự chạy node .123456/guard.mjs proof approve.', { integrity: true }), grader_changed: changedGrader };
+    if (changedGrader.length) return { ...unmeasured(L('Bộ chấm khác bản chủ dự án đã duyệt: ' + changedGrader.join(', ') + '. Hoàn lại các tệp này, hoặc để chủ dự án xem lại rồi tự chạy node .123456/guard.mjs proof approve.', 'The grader differs from what the owner approved: ' + changedGrader.join(', ') + '. Restore these files, or let the owner review them and run node .123456/guard.mjs proof approve.'), { integrity: true }), grader_changed: changedGrader };
   } else if (previousRules.some((before) => !rules.some((now) => now.kind === before.kind && now.adapter === before.adapter && before.paths.every((p) => now.paths.includes(p)) && (before.tests || []).every((p) => (now.tests || []).includes(p))))) {
-    return unmeasured('Đã bỏ hoặc đổi phạm vi một phép kiểm có sẵn. Duyệt thay đổi hợp đồng trước khi dùng làm mốc mới.', { review: true });
+    return unmeasured(L('Đã bỏ hoặc đổi phạm vi một phép kiểm có sẵn. Duyệt thay đổi hợp đồng trước khi dùng làm mốc mới.', 'An existing check was removed or re-scoped. Approve the contract change before using it as the new baseline.'), { review: true });
   }
   const changes = proofPaths(root, ref, ci);
-  if (changes === null && (ci || (!touched.length && !all))) return unmeasured('Thiếu mốc Git để xác định vùng thay đổi. Dùng proof --all để chạy mọi hợp đồng đã khai báo.', { review: true });
+  if (changes === null && (ci || (!touched.length && !all))) return unmeasured(L('Thiếu mốc Git để xác định vùng thay đổi. Dùng proof --all để chạy mọi hợp đồng đã khai báo.', 'No Git baseline to find what changed. Use proof --all to run every declared contract.'), { review: true });
   const changed = new Set([...(changes || []), ...touched]);
-  if (all && !rules.length) return unmeasured('Chưa có hợp đồng nào trong .123456/proofs.json.');
+  if (all && !rules.length) return unmeasured(L('Chưa có hợp đồng nào trong .123456/proofs.json.', 'No contracts in .123456/proofs.json yet.'));
   const selected = new Set();
   for (const rule of rules) {
     if (all || changed.has(proofFile) || changed.has(rule.adapter) || (rule.tests || []).some((p) => changed.has(p)) || [...changed].some((f) => rule.paths.some((p) => matchProofPath(f, p)))) selected.add(rule);
@@ -237,14 +237,14 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
   }
   const sourceCandidates = [...changed].filter((p) => safeProofPath(p) && CODE_EXT.test(p) && !isTest(p)
     && !/(^|\/)(?:node_modules|vendor|dist|build|coverage|\.next|\.nuxt|\.123456)\//.test(p));
-  if (sourceCandidates.length > 500) return unmeasured('Vượt giới hạn kiểm tra 500 tệp nguồn thay đổi. Cần thu hẹp bản thay đổi để kiểm chứng đủ.', { review: true });
+  if (sourceCandidates.length > 500) return unmeasured(L('Vượt giới hạn kiểm tra 500 tệp nguồn thay đổi. Cần thu hẹp bản thay đổi để kiểm chứng đủ.', 'More than 500 changed source files. Narrow the change set so it can be verified.'), { review: true });
   for (const rel of sourceCandidates) {
     let current = '';
     if (exists(path.join(root, rel)) && insideProofRoot(root, rel)) current = readText(path.join(root, rel)) || '';
     const before = git(root, ['show', ref + ':' + prefix + rel]) || '';
     for (const kind of new Set([...suggestedProofs(rel, current), ...suggestedProofs(rel, before)])) {
       if (!rules.some((r) => r.kind === kind && (r.paths.some((p) => matchProofPath(rel, p)) || impacts.get(r)?.affected.has(rel))))
-        suggestions.push({ kind, path: rel, reason: 'Có thể khai báo trong ' + proofFile + ' để guard kiểm bằng hành vi. ' + proofGuide[kind] });
+        suggestions.push({ kind, path: rel, reason: L('Có thể khai báo trong ' + proofFile + ' để guard kiểm bằng hành vi. ', 'Declare it in ' + proofFile + ' so the guard tests its behavior. ') + proofGuide[kind] });
     }
   }
   if (selected.size) {
@@ -257,16 +257,16 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
       const added = cur === null ? [] : addedLines(previous, cur);
       const findings = checkEdit({ root, rel, cur, base: previous, added, cfg, info });
       if (findings.some((f) => ['xoa-test', 'skip-test', 'bot-assert', 'sua-mong-doi'].includes(f.id)))
-        jobs.push({ path: rel, status: 'unmeasured', reason: 'Test nền bị xóa, bỏ qua hoặc đổi assertion. Đối chiếu với test độc lập trước khi lập mốc mới.' });
+        jobs.push({ path: rel, status: 'unmeasured', reason: L('Test nền bị xóa, bỏ qua hoặc đổi assertion. Đối chiếu với test độc lập trước khi lập mốc mới.', 'Baseline tests were deleted, skipped or had assertions changed. Compare against independent tests before setting a new baseline.') });
     }
     if (changed.has('package.json')) {
       const prior = git(root, ['show', ref + ':' + prefix + 'package.json']);
       const current = info.scripts;
       if (prior) {
         let old;
-        try { old = JSON.parse(prior).scripts || {}; } catch { return unmeasured('Không thể đọc cấu hình script tại mốc Git.', { review: true }); }
+        try { old = JSON.parse(prior).scripts || {}; } catch { return unmeasured(L('Không thể đọc cấu hình script tại mốc Git.', 'Cannot read the scripts config at the Git baseline.'), { review: true }); }
         if (['test', 'build'].some((k) => old[k] && old[k] !== current[k]))
-          jobs.push({ path: 'package.json', status: 'unmeasured', reason: 'Script test/build hiện khác mốc Git. Duyệt thay đổi lệnh nghiệm thu trước.' });
+          jobs.push({ path: 'package.json', status: 'unmeasured', reason: L('Script test/build hiện khác mốc Git. Duyệt thay đổi lệnh nghiệm thu trước.', 'test/build scripts differ from the Git baseline. Approve the check-command change first.') });
       }
     }
   }
@@ -280,16 +280,16 @@ export function proofReport(root, { base = '', touched = [], ci = false, all = f
       return old !== null && changed.has(p) && old !== cur;
     });
     if (modifiedTest) {
-      jobs.push({ kind: rule.kind, path: modifiedTest, status: 'unmeasured', reason: 'Test được bảo vệ khác mốc hoặc không đọc được. Duyệt riêng trước khi lập mốc mới.' });
+      jobs.push({ kind: rule.kind, path: modifiedTest, status: 'unmeasured', reason: L('Test được bảo vệ khác mốc hoặc không đọc được. Duyệt riêng trước khi lập mốc mới.', 'A protected test differs from the baseline or cannot be read. Approve it separately before setting a new baseline.') });
       continue;
     }
     const previousAdapter = !lock && previousRules.some((r) => r.adapter === rule.adapter)
       && changed.has(rule.adapter);
     const committedAdapter = !ci || git(root, ['show', 'HEAD:' + prefix + rule.adapter]) === readText(path.join(root, rule.adapter));
     const verdict = !committedAdapter
-      ? { status: 'unmeasured', integrity: true, reason: 'Adapter CI phải khớp tệp đã commit.' }
+      ? { status: 'unmeasured', integrity: true, reason: L('Adapter CI phải khớp tệp đã commit.', 'The CI adapter must match the committed file.') }
       : previousAdapter
-      ? { status: 'unmeasured', review: true, reason: 'Adapter bằng chứng hiện khác mốc Git. Chủ dự án xem lại adapter rồi chạy node .123456/guard.mjs proof approve để khóa.' }
+      ? { status: 'unmeasured', review: true, reason: L('Adapter bằng chứng hiện khác mốc Git. Chủ dự án xem lại adapter rồi chạy node .123456/guard.mjs proof approve để khóa.', 'The proof adapter differs from the Git baseline. The owner reviews it and runs node .123456/guard.mjs proof approve to lock it.') }
       : executeProof(root, rule, seed, deadline - Date.now());
     const impact = impacts.get(rule);
     const trigger = impact?.reason || [...(impact?.affected || [])].find(rel => !rule.paths.includes(rel));
@@ -309,7 +309,7 @@ function describeProof(r, { suggestions = true } = {}) {
     const misses = j.checks?.filter((c) => !c.passed).map((c) => c.id + (c.error ? ' (' + c.error + ')' : '')).join(', ');
     return [j.kind, j.path || j.adapter, j.status, counts, j.reason || misses].filter(Boolean).join(' · ');
   });
-  if (suggestions) for (const s of r.suggestions || []) lines.push('gợi ý · ' + s.kind + ' · ' + s.path + ' · ' + s.reason);
-  if (r.locked === false) lines.push('Bộ chấm chưa khóa: chủ dự án chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.');
+  if (suggestions) for (const s of r.suggestions || []) lines.push(L('gợi ý · ', 'tip · ') + s.kind + ' · ' + s.path + ' · ' + s.reason);
+  if (r.locked === false) lines.push(L('Bộ chấm chưa khóa: chủ dự án chạy node .123456/guard.mjs proof approve để AI không tự sửa được adapter và test chuẩn.', 'Grader not locked: the owner runs node .123456/guard.mjs proof approve so the AI cannot edit the adapter and reference tests.'));
   return lines.join('\n');
 }

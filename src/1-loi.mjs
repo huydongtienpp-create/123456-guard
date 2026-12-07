@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const DIR = '.123456';
 const SELF = fileURLToPath(import.meta.url);
 const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
@@ -180,3 +180,25 @@ export function projectInfo(root) {
 }
 const atLeast = (v, major) => !!v && v.major >= major;
 export { exists, readText, readJson, writeJson, sha, clip, bump, atLeast, DIR, SELF, IS_MAIN };
+
+// ---------- Ngôn ngữ thông báo (vi | en) ----------
+// Thứ tự: biến môi trường GUARD_LANG > "language" trong .123456/config.json > bản cài cũ chưa có "language" (tiếng Việt) > ngôn ngữ máy.
+let LANG_CUR = '';
+const pickLang = (v) => (/^vi/i.test(String(v || '')) ? 'vi' : /^en/i.test(String(v || '')) ? 'en' : '');
+function localeLang() {
+  let l = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
+  if (!l || /^(C|POSIX)([._]|$)/.test(l)) { try { l = Intl.DateTimeFormat().resolvedOptions().locale; } catch { l = ''; } }
+  return pickLang(l) || 'en';
+}
+export function setLang(root) {
+  const env = pickLang(process.env.GUARD_LANG);
+  if (env) return (LANG_CUR = env);
+  const f = root ? path.join(root, DIR, 'config.json') : '';
+  const raw = f && exists(f) ? readJsonc(f, null) : null;
+  LANG_CUR = pickLang(raw?.language) || (raw ? 'vi' : localeLang());
+  return LANG_CUR;
+}
+export const lang = () => LANG_CUR || setLang('');
+export const L = (vi, en) => (lang() === 'en' ? en : vi);
+export { pickLang };
+setLang(findRoot(process.cwd()));
