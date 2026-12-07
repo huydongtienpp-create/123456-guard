@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+// 123456 Giám sát: chạy cùng AI lập trình (Claude Code, Codex, Cursor, Gemini CLI, Devin/Windsurf) ngay trong lúc AI làm dự án.
+// Chạy hoàn toàn trên máy: không gọi AI, không gửi mã đi đâu (chỉ hỏi registry npm khi AI cài gói). Node 18+, không cần thư viện.
+//   node .123456/guard.mjs install        cài hook cho các công cụ AI tìm thấy (+ git pre-commit)
+//   node .123456/guard.mjs uninstall      gỡ hook
+//   node .123456/guard.mjs check          khám sức khỏe dự án (điểm A–F + kế hoạch dọn)   --json --network
+//   node .123456/guard.mjs prelaunch      kiểm trước khi ra mắt                           --json
+//   node .123456/guard.mjs context        viết khối ngữ cảnh ngắn vào AGENTS.md
+//   node .123456/guard.mjs report         tóm tắt những gì đã chặn/nhắc, token                --json --days=7
+//   node .123456/guard.mjs github         thêm workflow GitHub (cho Lovable, Bolt… đẩy code lên GitHub)
+//   node .123456/guard.mjs ci | pre-commit | hook <công cụ> <sự kiện>   (do hook/CI gọi)
+// Tên lệnh tiếng Việt cũ (cai, go, kiem, truoc-ra-mat, ngu-canh, bao-cao) vẫn chạy.
+// Bỏ qua một dòng bị báo nhầm: thêm chú thích "123456-bo-qua" trên dòng đó.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const VERSION = '1.1.1';
+const DIR = '.123456';
+const SELF = fileURLToPath(import.meta.url);
+const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
+
+// ---------- Tiện ích ----------
+const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
+const readText = (p, max = 2_000_000) => { try { const st = fs.statSync(p); if (!st.isFile() || st.size > max) return null; const b = fs.readFileSync(p); if (b.includes(0)) return null; return b.toString('utf8'); } catch { return null; } };
+const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
+const writeJson = (p, o) => { fs.mkdirSync(path.dirname(p), { recursive: true }); const t = p + '.' + process.pid + '.tmp'; fs.writeFileSync(t, JSON.stringify(o, null, 2) + '\n'); fs.renameSync(t, p); };
+const sha = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
+export const posix = (p) => p.split(path.sep).join('/');
+const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + '…' : String(s));
+
+export function findRoot(start = process.cwd()) {
+  let d = path.resolve(start);
+  for (let i = 0; i < 40; i++) {
+    if (exists(path.join(d, DIR)) || exists(path.join(d, '.git')) || exists(path.join(d, 'package.json'))) return d;
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return path.resolve(start);
+}
+
+export const DEFAULT_CONFIG = {
+  bat: true,
+  chan_lenh_nguy_hiem: true,
+  chan_doc_thua: true,
+  soi_sau_sua: true,
+  nghiem_thu: { bat: true, build: false, lint: true, lenh: [], toi_da_vong: 3, gioi_han_giay: 180 },
+  chong_lap: true,
+  trung_lap: true,
+  goi_npm: true,
+  api_loi_thoi: true,
+  tep_dai: 400,
+  cho_phep_lenh: [],
+  bo_qua: [],
+};
+// Tệp .123456/config.json dùng tên tiếng Anh; bên trong vẫn dùng tên cũ (tệp cấu hình cũ vẫn đọc được).
+export const CONFIG_EN = { enabled: 'bat', block_dangerous_commands: 'chan_lenh_nguy_hiem', block_wasteful_reads: 'chan_doc_thua', check_after_edit: 'soi_sau_sua',
+  done_check: 'nghiem_thu', loop_guard: 'chong_lap', duplicates: 'trung_lap', npm_packages: 'goi_npm', deprecated_apis: 'api_loi_thoi', max_file_lines: 'tep_dai',
+  allow_commands: 'cho_phep_lenh', ignore: 'bo_qua', ci_block: 'ci_chan' };
+export const DONE_EN = { enabled: 'bat', build: 'build', lint: 'lint', commands: 'lenh', max_rounds: 'toi_da_vong', timeout_seconds: 'gioi_han_giay' };
+const fromEn = (o, map) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [map[k] || k, v]));
+const toEnCfg = (o, map) => { const inv = Object.fromEntries(Object.entries(map).map(([e, v]) => [v, e])); return Object.fromEntries(Object.entries(o).map(([k, v]) => [inv[k] || k, v])); };
+export const configForFile = () => ({ ...toEnCfg(DEFAULT_CONFIG, CONFIG_EN), done_check: toEnCfg(DEFAULT_CONFIG.nghiem_thu, DONE_EN) });
+export function loadConfig(root) {
+  const raw = readJson(path.join(root, DIR, 'config.json'), {}) || {};
+  const c = fromEn(raw, CONFIG_EN);
+  if (c.nghiem_thu) c.nghiem_thu = fromEn(c.nghiem_thu, DONE_EN);
+  return { ...DEFAULT_CONFIG, ...c, nghiem_thu: { ...DEFAULT_CONFIG.nghiem_thu, ...(c.nghiem_thu || {}) } };
+}
+
+// ---------- Trạng thái phiên + nhật ký ----------
+const statePath = (root) => path.join(root, DIR, 'state.json');
+export function loadState(root, sessionId = '') {
+  const s = readJson(statePath(root), null);
+  const fresh = { session: sessionId, started: Date.now(), editSeq: 0, reported: {}, errors: {}, fileEdits: {}, pending: [], dirty: false, stopRounds: 0, lastScan: Date.now(), blockedReadBytes: 0, counts: {} };
+  if (!s || (sessionId && s.session && s.session !== sessionId) || Date.now() - (s.started || 0) > 12 * 3600_000) return fresh;
+  return { ...fresh, ...s, session: s.session || sessionId };
+}
+export const saveState = (root, s) => { try { writeJson(statePath(root), s); } catch { /* không chặn AI vì lỗi ghi trạng thái */ } };
+export function logEvent(root, ev) {
+  try {
+    const f = path.join(root, DIR, 'log.jsonl');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (exists(f) && fs.statSync(f).size > 2_000_000) fs.renameSync(f, f + '.cu');
+    fs.appendFileSync(f, JSON.stringify({ t: new Date().toISOString(), ...ev }) + '\n');
+  } catch { /* bỏ qua */ }
+}
+const bump = (st, key, n = 1) => { st.counts[key] = (st.counts[key] || 0) + n; };
+
+// ---------- Git, ảnh chụp tệp, phần thêm mới ----------
+export function git(root, args, input) {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+  return r.status === 0 ? r.stdout : null;
+}
+const snapPath = (root, rel) => path.join(root, DIR, 'snap', sha(rel) + '.txt');
+export function baseline(root, rel) {
+  const s = readText(snapPath(root, rel));
+  if (s !== null) return s;
+  const g = git(root, ['show', `HEAD:${rel}`]);
+  return g === null ? '' : g;
+}
+export function saveSnap(root, rel, content) {
+  if (SECRET_FILE.test(rel) || credentialKind(content || '')) return;
+  try { const p = snapPath(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content ?? ''); } catch { /* bỏ qua */ }
+}
+// Dòng có trong bản mới mà không có trong bản cũ (tính theo số lần xuất hiện). Trả [{ no, text }] (no tính từ 1).
+export function addedLines(base, cur) {
+  const left = new Map();
+  for (const l of String(base).split('\n')) left.set(l, (left.get(l) || 0) + 1);
+  const out = [];
+  String(cur).split('\n').forEach((l, i) => {
+    const n = left.get(l) || 0;
+    if (n > 0) left.set(l, n - 1); else out.push({ no: i + 1, text: l });
+  });
+  return out;
+}
+
+// ---------- Quét tệp dự án ----------
+export const IGNORE_DIRS = new Set(['node_modules', '.git', DIR, 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit', '.output', '.vercel', '.turbo', '.cache', 'coverage', '.expo', 'android', 'ios', 'vendor', '.venv', 'venv', '__pycache__', 'target', '.idea', '.vscode']);
+export const SRC_EXT = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|php|rb|go|sql|css|scss)$/i;
+export const CODE_EXT = /\.(m?[jt]sx?|cjs|vue|svelte|astro)$/i;
+export function listFiles(root, { max = 5000, ext = SRC_EXT } = {}) {
+  const out = [];
+  const walk = (d, depth) => {
+    if (out.length >= max || depth > 12) return;
+    let ents = [];
+    try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (out.length >= max) return;
+      if (e.isDirectory()) { if (!IGNORE_DIRS.has(e.name) && !e.name.startsWith('.')) walk(path.join(d, e.name), depth + 1); }
+      else if (e.isFile() && ext.test(e.name)) out.push(posix(path.relative(root, path.join(d, e.name))));
+    }
+  };
+  walk(root, 0);
+  return out;
+}
+// Tệp đổi kể từ mốc thời gian (dùng khi công cụ không cho biết tệp nào vừa sửa).
+export function changedSince(root, since) {
+  const g = git(root, ['status', '--porcelain', '-uall']);
+  const cands = g !== null
+    ? g.split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, ''))
+    : listFiles(root, { max: 3000 });
+  return cands.filter((rel) => { try { return fs.statSync(path.join(root, rel)).mtimeMs >= since - 1000; } catch { return false; } }).slice(0, 30);
+}
+
+// ---------- Gói và phiên bản đang dùng ----------
+export function projectInfo(root) {
+  const pkg = readJson(path.join(root, 'package.json'), {}) || {};
+  const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+  const version = (name) => {
+    const inst = readJson(path.join(root, 'node_modules', name, 'package.json'), null);
+    const raw = inst?.version || deps[name] || '';
+    const m = String(raw).match(/(\d+)(?:\.(\d+))?/);
+    return m ? { major: Number(m[1]), minor: Number(m[2] || 0), raw: inst?.version || raw } : null;
+  };
+  const pm = exists(path.join(root, 'pnpm-lock.yaml')) ? 'pnpm' : exists(path.join(root, 'yarn.lock')) ? 'yarn' : (exists(path.join(root, 'bun.lockb')) || exists(path.join(root, 'bun.lock'))) ? 'bun' : 'npm';
+  return { pkg, deps, version, pm, scripts: pkg.scripts || {} };
+}
+const atLeast = (v, major) => !!v && v.major >= major;
+export { exists, readText, readJson, writeJson, sha, clip, bump, atLeast, DIR, SELF, IS_MAIN };
