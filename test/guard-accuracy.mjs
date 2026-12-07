@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-const gs = await import(path.resolve('dist/guard.mjs'));
+const gs = await import(pathToFileURL(path.resolve('dist/guard.mjs')).href);
 function repo(files, { commit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-acc-'));
   for (const [rel, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), t); }

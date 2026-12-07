@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const g = await import(path.resolve('dist/guard.mjs'));
+const g = await import(pathToFileURL(path.resolve('dist/guard.mjs')).href);
 const cfg = g.loadConfig(path.resolve('test'));
 const BLOCK = ['rm -rf src', 'rm -r src', 'rm --recursive --force app', '\\rm -rf .', 'sudo rm -rf ~/project', 'cd x && rm -rf ../data',
   'find . -name "*.ts" -delete', 'find src -type f -exec rm -f {} +', 'ls | xargs rm -rf', 'npx rimraf src',
