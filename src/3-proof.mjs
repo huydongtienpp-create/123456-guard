@@ -110,8 +110,11 @@ function executeProof(root, rule, seed, timeout) {
   if (process.platform === 'win32' && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const permission = ['--permission', '--experimental-permission'].find((f) => process.allowedNodeEnvironmentFlags.has(f));
   if (!permission) return { status: 'unmeasured', reason: 'Cần Node có chế độ permission (khuyến nghị 22.13+).' };
-  const limits = ['--no-warnings', permission, '--allow-fs-read=' + fs.realpathSync(root), '--allow-fs-read=' + SELF];
-  const r = spawnSync(process.execPath, [...limits, SELF, 'proof-worker', rule.kind, path.resolve(root, rule.adapter), String(seed)], {
+  // macOS: /tmp, /var là liên kết tới /private/...; cho đọc cả đường dẫn gốc lẫn đường dẫn thật để module tải được.
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const reads = [...new Set([path.resolve(root), real(root), SELF, real(SELF)])].map((p) => '--allow-fs-read=' + p);
+  const limits = ['--no-warnings', permission, ...reads];
+  const r = spawnSync(process.execPath, [...limits, SELF, 'proof-worker', rule.kind, real(path.resolve(root, rule.adapter)), String(seed)], {
     cwd: root, env, encoding: 'utf8', windowsHide: true, timeout: Math.min(timeout, 15000), maxBuffer: 256000,
   });
   try {
