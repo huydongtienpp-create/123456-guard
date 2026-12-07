@@ -1,5 +1,5 @@
 
-// ======================= HOOK: chuẩn hóa sự kiện từ từng công cụ =======================
+// ======================= HOOKS: normalize events from each tool =======================
 const SHELL_TOOLS = /^(bash|exec|exec_command|shell|shell_command|run_shell_command|run_terminal_cmd|terminal)$/i;
 const READ_TOOLS = /^(read|read_file|view|open_file|cat)$/i;
 const EDIT_TOOLS = /^(edit|write|multiedit|notebookedit|apply_patch|write_file|replace|create_file|str_replace|str_replace_editor|edit_file|search_replace)$/i;
@@ -29,7 +29,7 @@ export function normalize(tool, event, inp) {
 }
 const relOf = (root, p) => { if (!p) return ''; const abs = path.isAbsolute(p) ? p : path.join(root, p); const r = posix(path.relative(root, abs)); return r.startsWith('..') ? '' : r; };
 
-// ---------- Nghiệm thu khi AI định dừng ----------
+// ---------- Done check when the agent wants to stop ----------
 export function detectChecks(root, cfg, info) {
   if (cfg.nghiem_thu.lenh?.length) return cfg.nghiem_thu.lenh.map((c) => ({ label: c, cmd: c }));
   const s = info.scripts;
@@ -60,8 +60,8 @@ export function runChecks(root, checks, cfg) {
   return { ok: true };
 }
 
-// Theo đúng cấu hình của chủ dự án: build chỉ chạy khi done_check.build = true,
-// lệnh tự khai báo (done_check.commands) thay cho lệnh tự dò.
+// Follows the owner's config: build only runs when done_check.build = true,
+// and declared commands (done_check.commands) replace the auto-detected ones.
 const requiredChecks = (root, cfg, info) => detectChecks(root, cfg, info);
 function projectSource(rel) {
   if (/(^|\/)(?:\.[^/]+|node_modules|vendor|dist|build|coverage|docs?)\//.test(rel)) return false;
@@ -93,8 +93,8 @@ function checkProject(root, cfg, info, withProof = false) {
   return { ok: true, status: 'passed', commands: checks.map((c) => c.label) };
 }
 
-// ---------- Xử lý một sự kiện ----------
-// Trả { deny?, feedback?, block?, note? } — chưa định dạng theo công cụ.
+// ---------- Handle one event ----------
+// Returns { deny?, feedback?, block?, note? } — not yet formatted for a specific tool.
 export async function handle(n, root, opts = {}) {
   const cfg = loadConfig(root);
   if (!cfg.bat) return {};
@@ -102,7 +102,7 @@ export async function handle(n, root, opts = {}) {
   const info = projectInfo(root);
   const out = {};
   const report = (f) => {
-    // Mỗi vấn đề chỉ báo một lần mỗi phiên (đỡ tốn token).
+    // Each issue is reported once per session (saves tokens).
     const fresh = f.filter((x) => { const k = `${x.id}|${x.file || ''}|${x.line || 0}|${clip(x.msg, 50)}`; if (st.reported[k]) return false; st.reported[k] = 1; return true; });
     for (const x of fresh) { bump(st, x.id); logEvent(root, { su_kien: 'bao', id: x.id, muc: x.sev, tep: x.file || '' }); }
     return fresh;
@@ -138,7 +138,7 @@ export async function handle(n, root, opts = {}) {
     }
     if (n.kind === 'pre' && n.readPath) {
       const rel = relOf(root, n.readPath) || n.readPath;
-      let size = 0; try { size = fs.statSync(path.isAbsolute(n.readPath) ? n.readPath : path.join(root, n.readPath)).size; } catch { /* không có tệp */ }
+      let size = 0; try { size = fs.statSync(path.isAbsolute(n.readPath) ? n.readPath : path.join(root, n.readPath)).size; } catch { /* no such file */ }
       const r = checkRead(rel, size, cfg);
       if (r) { bump(st, r.id); st.blockedReadBytes += size; logEvent(root, { su_kien: r.id, tep: rel, byte: size }); out.deny = r.msg; }
       return out;
@@ -181,9 +181,9 @@ export async function handle(n, root, opts = {}) {
       if (!st.dirty && recent.some((r) => !r.startsWith(DIR + '/'))) st.dirty = true;
       st.lastScan = Date.now();
       const localFiles = [...Object.keys(st.fileEdits), ...recent];
-      // Chính sách: chỉ chặn AI dừng khi có bằng chứng sai (phép kiểm trượt, test/build hỏng)
-      // hoặc bộ chấm đã khóa bị đổi. Thiếu test, thiếu dependency, hết giờ, gợi ý khai báo:
-      // ghi chú cho người dùng một lần mỗi phiên, không bắt AI chạy thêm lượt.
+      // Policy: only block the agent from stopping on evidence of breakage (a failed check, broken tests/build)
+      // or a changed locked grader. Missing tests or dependencies, timeouts and declaration tips
+      // become a note for the user once per session, never an extra agent turn.
       const notes = [];
       const noteOnce = (key, text) => { const k = 'note|' + key; if (!st.reported[k]) { st.reported[k] = 1; notes.push(text); } };
       const finish = () => { if (notes.length && !out.block) out.note = notes.join('\n'); return out; };
@@ -260,7 +260,7 @@ function formatFeedback(msgs) {
   return `${L('123456 soi bản sửa', '123456 edit review')}:\n- ${top.join('\n- ')}${msgs.length > 3 ? L(`\n(+${msgs.length - 3} điểm khác, xem: node .123456/guard.mjs report)`, `\n(+${msgs.length - 3} more, see: node .123456/guard.mjs report)`) : ''}`;
 }
 
-// ---------- Định dạng trả lời cho từng công cụ ----------
+// ---------- Format the response for each tool ----------
 export function respond(tool, n, r) {
   const ev = n.ev;
   const json = (o) => ({ stdout: JSON.stringify(o), code: 0 });
@@ -285,7 +285,7 @@ export function respond(tool, n, r) {
     if (r.note) return json({ systemMessage: r.note });
     return { code: 0 };
   }
-  // claude (và Devin/Windsurf đọc cấu hình .claude/settings.json cùng định dạng)
+  // claude (Devin/Windsurf read .claude/settings.json in the same format)
   if (r.feedback) return json({ decision: 'block', reason: r.feedback });
   if (r.block) return json({ decision: 'block', reason: r.block });
   if (r.note) return json({ systemMessage: r.note });
@@ -298,8 +298,8 @@ export async function hookMain(tool, event, raw, opts = {}) {
   const n = normalize(tool, event, inp);
   const root = findRoot(opts.root || n.cwd || process.cwd());
   setLang(root);
-  // Chạy từ plugin Claude Code: chỉ làm việc trong thư mục dự án (có git/package.json/.123456), và nhường cho bản cài
-  // trong dự án nếu có, để không chạy hai lần.
+  // Running from the Claude Code plugin: only act inside a project (git/package.json/.123456) and step aside
+  // when the project has its own install, so nothing runs twice.
   if (opts.plugin) {
     const isProject = [DIR, '.git', 'package.json'].some((x) => exists(path.join(root, x)));
     const local = readText(path.join(root, '.claude', 'settings.json')) || '';

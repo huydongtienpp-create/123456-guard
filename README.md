@@ -4,7 +4,11 @@
 
 One file you drop into your project. It watches Claude Code, Codex, Cursor and Gemini CLI (plus Devin/Windsurf via `.claude/settings.json`) while they work. Free, open source, no account, nothing leaves your machine.
 
-[Tiếng Việt bên dưới](#tiếng-việt)
+![123456 guard blocking rm -rf, flagging SQL injection and copied code, and refusing "done" while tests fail](https://raw.githubusercontent.com/huydongtienpp-create/123456-guard/main/docs/demo.gif)
+
+*Real guard output, recorded from `scripts/demo`.*
+
+[![test](https://github.com/huydongtienpp-create/123456-guard/actions/workflows/test.yml/badge.svg)](https://github.com/huydongtienpp-create/123456-guard/actions/workflows/test.yml) · [Tiếng Việt bên dưới](#tiếng-việt)
 
 ## What you get
 
@@ -87,6 +91,13 @@ node .123456/guard.mjs github                 # adds a CI workflow
 
 Every message (to the agent and to you) comes in English or Vietnamese. The guard picks, in order: the `GUARD_LANG` environment variable (`en` / `vi`), `"language"` in `.123456/config.json`, then your system language. Set it at install time with `install --lang=en` or `--lang=vi`, or edit the config later.
 
+### Limits (read this)
+
+- **An accident guard, not a sandbox.** It stops the destructive commands agents actually reach for (`rm -rf`, `find -delete`, `Remove-Item -Recurse`, `rd /s`, inline `shutil.rmtree`/`fs.rmSync`, force-push, database resets, `base64 | sh`…). A determined attacker can still write a script that deletes files. For untrusted code, run the agent in a container or VM.
+- **Pattern checks can be wrong.** Edit review and the health check use patterns, not a full parser. If a warning is wrong, add the comment `123456-bo-qua` on that line and please [report the false alarm](https://github.com/huydongtienpp-create/123456-guard/issues/new?template=false-alarm.yml).
+- **"Done" is only as good as your tests.** With no test script the guard can only check typecheck/lint and tells you so once.
+- **Proofs need Node 20+.** On Node 18 they report `unmeasured` instead of guessing.
+
 ## Optional: 123456.vn
 
 The guard works fully on its own. If you want more, [123456.vn](https://123456.vn) adds an MCP server: `diagnose_error` (root cause + fix for build/runtime errors), `check_ui` (real-browser UI check), `scan_url`, `find_design_reference` (measured design library) and more. Free.
@@ -94,11 +105,11 @@ The guard works fully on its own. If you want more, [123456.vn](https://123456.v
 ## Development
 
 ```sh
-npm test             # rebuilds check + 41 tests (node:test)
 node scripts/build.mjs   # src/*.mjs → dist/guard.mjs
+npm test                 # build check + all tests (CI: Linux, macOS, Windows · Node 20/22, plus a Node 18 smoke test)
 ```
 
-The source lives in `src/` as numbered parts; `dist/guard.mjs` is the single file users get. Always rebuild before committing (CI fails if `dist` is stale).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, rules for new checks and the glossary of internal names.
 
 ## License
 

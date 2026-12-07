@@ -1,6 +1,6 @@
 
-// ======================= CODE TRÙNG =======================
-// Băm từng cửa sổ 5 dòng "có nghĩa" (bỏ chú thích, chuỗi → S, số → N). Cửa sổ trùng ở tệp khác = đoạn chép lại.
+// ======================= DUPLICATE CODE =======================
+// Hash every window of 5 "meaningful" lines (comments dropped, strings → S, numbers → N). A matching window elsewhere = copied code.
 const WIN = 5;
 function normLine(l) {
   let t = l.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '').trim();
@@ -15,7 +15,7 @@ export function windows(src) {
   const out = [];
   for (let i = 0; i + WIN <= sig.length; i++) {
     const chunk = sig.slice(i, i + WIN);
-    // Bảng dữ liệu, danh sách case/khai báo lặp một khuôn: sau khi thay chuỗi/số thì gần như giống hệt nhau, không phải chép mã.
+    // Data tables and repetitive case/declaration lists look identical once strings/numbers are replaced; that is not copy-paste.
     if (new Set(chunk.map((x) => x.n)).size < 3) continue;
     out.push({ h: fnv(chunk.map((x) => x.n).join('\n')), from: chunk[0].no, to: chunk[WIN - 1].no, lines: chunk.map((x) => x.no) });
   }
@@ -37,10 +37,10 @@ export function loadIndex(root, { refresh = true } = {}) {
     changed = true;
   }
   for (const rel of Object.keys(idx.files)) if (!seen.has(rel)) { delete idx.files[rel]; changed = true; }
-  if (changed) { try { writeJson(indexPath(root), idx); } catch { /* bỏ qua */ } }
+  if (changed) { try { writeJson(indexPath(root), idx); } catch { /* ignore */ } }
   return idx;
 }
-// Đoạn mới thêm ở rel trùng với đoạn đã có ở tệp khác (hoặc chỗ khác cùng tệp).
+// Newly added code in rel that duplicates existing code in another file (or elsewhere in the same file).
 export function findDuplicates(root, rel, cur, added, idx) {
   if (noDupZone(rel)) return [];
   const addedNos = new Set(added.map((l) => l.no));
@@ -54,12 +54,12 @@ export function findDuplicates(root, rel, cur, added, idx) {
   }
   const hits = [];
   for (const w of mine) {
-    // Cùng tệp: chỉ tính khi hai đoạn không chồng lên nhau và không nằm trong chính vùng vừa thêm (khuôn lặp liền nhau).
+    // Same file: only count it when the two blocks don't overlap and the other block is not part of the newly added region.
     const other = (where.get(w.h) || []).find((o) => o.file !== rel || ((o.line > w.to || o.line < w.from - (w.to - w.from)) && !addedNos.has(o.line)));
     if (other) hits.push({ from: w.from, to: w.to, other });
   }
-  // Gom các cửa sổ liền nhau thành đoạn; lấy đoạn dài nhất. Một cửa sổ 5 dòng khớp có thể là trùng hợp:
-  // cần ít nhất 2 cửa sổ liền nhau (≥ 6 dòng có nghĩa) mới báo.
+  // Merge adjacent windows into runs and take the longest. A single matching 5-line window can be coincidence:
+  // require at least 2 adjacent windows (≥ 6 meaningful lines) before reporting.
   let best = [], run = [];
   for (const x of hits) { if (run.length && x.from > run[run.length - 1].to) run = []; run.push(x); if (run.length > best.length) best = run.slice(); }
   if (best.length < 2) return [];
@@ -68,8 +68,8 @@ export function findDuplicates(root, rel, cur, added, idx) {
   return [{ id: 'code-trung', sev: 'canh_bao', file: rel, line: h.from, msg: L(`Đoạn mới (dòng ${span}) trùng với ${h.other.file}:${h.other.line}. Dùng lại hoặc tách thành hàm chung thay vì chép.`, `New code (lines ${span}) duplicates ${h.other.file}:${h.other.line}. Reuse it or extract a shared function instead of copying.`) }];
 }
 
-// ======================= GÓI NPM =======================
-// Nhóm thư viện làm cùng một việc: dự án có sẵn một cái thì không cài thêm cái khác.
+// ======================= NPM PACKAGES =======================
+// Libraries that do the same job: if the project already has one, don't add another.
 const SAME_JOB = [
   [L('xử lý ngày giờ', 'dates and times'), ['moment', 'dayjs', 'date-fns', 'luxon']],
   [L('gọi HTTP', 'HTTP requests'), ['axios', 'got', 'node-fetch', 'ky', 'superagent', 'cross-fetch']],
@@ -118,7 +118,7 @@ async function getJson(url, ms = 2500) {
   catch { return { status: 0, data: null }; }
   finally { clearTimeout(timer); }
 }
-// Trả { deny: [...], notes: [...] }. Mạng lỗi thì không chặn.
+// Returns { deny: [...], notes: [...] }. Network errors never block.
 export async function checkPackages(cmd, info, cfg, fetcher = getJson) {
   const res = { deny: [], notes: [] };
   if (!cfg.goi_npm) return res;
@@ -144,7 +144,7 @@ export async function checkPackages(cmd, info, cfg, fetcher = getJson) {
   return res;
 }
 
-// ======================= CHỐNG LẶP =======================
+// ======================= LOOP GUARD =======================
 export function errorSignature(text) {
   const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
   const l = lines.find((x) => /(error|exception|failed|cannot|not found|undefined is not|is not a function|ERR!|FAIL\b|✗|×)/i.test(x));
@@ -174,7 +174,7 @@ export function trackShellResult(st, cmd, response) {
 }
 
 // ======================= TOKEN =======================
-// Cộng usage trong nhật ký phiên của công cụ (Claude Code, Codex ghi transcript JSONL). Mỗi tin nhắn tính một lần.
+// Sum usage from the tool's session transcript (Claude Code and Codex write JSONL). Each message counts once.
 export function transcriptTokens(file) {
   const txt = file ? readText(file, 200_000_000) : null;
   if (!txt) return null;

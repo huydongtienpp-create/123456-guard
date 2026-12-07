@@ -3,9 +3,9 @@
 import { pathToFileURL } from 'node:url';
 
 const proofFile = '.123456/proofs.json';
-// Khóa bộ chấm: băm proofs.json, adapter và test chuẩn tại lúc chủ dự án duyệt.
-// Hook chặn AI sửa các tệp này và chặn AI tự chạy lệnh duyệt; Stop/CI so băm thay vì so với HEAD
-// (AI commit xong thì HEAD không còn là mốc đáng tin).
+// Grader lock: hash proofs.json, the adapters and reference tests when the owner approves them.
+// Hooks stop the agent from editing these files or running the approve command; Stop/CI compare hashes rather than HEAD
+// (once the agent commits, HEAD is no longer a trustworthy baseline).
 const proofLockFile = '.123456/proof-lock.json';
 export const proofChecks = Object.freeze({
   price: Object.freeze(['catalog-total', 'displayed-prices-independent', 'quantity-delta', 'catalog-change']),
@@ -53,8 +53,8 @@ function resultStatus(jobs) {
   if (jobs.some((j) => j.status === 'unmeasured')) return 'unmeasured';
   return jobs.length ? 'passed' : 'not_required';
 }
-// Lỗi do môi trường chạy kiểm (guard không truyền biến môi trường, không cho ghi tệp, không có DB thật)
-// khác với lỗi do mã sai. Chỉ khi mọi phép kiểm đều ném lỗi môi trường mới coi là chưa đo được.
+// Errors from the check environment (no env vars passed, no file writes, no real DB)
+// differ from errors in the code. Only when every check throws an environment error is the result "unmeasured".
 const proofEnvError = /ERR_ACCESS_DENIED|has been restricted|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|fetch failed|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)|process\.env|environment variable|\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|KEY|SECRET|TOKEN|DSN|PASSWORD|URI)\b/;
 function proofError(e) {
   let msg = String(e?.message ?? e ?? 'error').split('\n')[0].replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'error';
@@ -110,7 +110,7 @@ function executeProof(root, rule, seed, timeout) {
   if (process.platform === 'win32' && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   const permission = ['--permission', '--experimental-permission'].find((f) => process.allowedNodeEnvironmentFlags.has(f));
   if (!permission) return { status: 'unmeasured', reason: L('Cần Node có chế độ permission (khuyến nghị 22.13+).', 'Needs a Node version with the permission model (22.13+ recommended).') };
-  // macOS: /tmp, /var là liên kết tới /private/...; cho đọc cả đường dẫn gốc lẫn đường dẫn thật để module tải được.
+  // macOS: /tmp and /var link to /private/...; allow both the given and the real path so modules can load.
   const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
   const reads = [...new Set([path.resolve(root), real(root), SELF, real(SELF)])].map((p) => '--allow-fs-read=' + p);
   const limits = ['--no-warnings', permission, ...reads];
@@ -174,7 +174,7 @@ function proofLockDiff(root, rules, lock) {
   const targets = new Set([...proofLockTargets(rules), ...Object.keys(lock.files)]);
   return [...targets].filter((rel) => lock.files[rel] !== proofDigest(root, rel)).sort();
 }
-// Tệp AI không được sửa bằng công cụ sửa tệp hay lệnh shell: chính guard, tệp khóa và bộ chấm đã khóa.
+// Files the agent may not change through edit tools or shell commands: the guard itself, the lock file and the locked grader.
 const proofShellWrite = /(^|[^<])>|\btee\b|\bsed\s+-[a-z]*i|\bperl\s+-[a-z]*i|\b(?:cp|mv|rm|truncate|dd|install|ln)\b|\bgit\s+(?:checkout|restore|rm|mv|apply|stash)\b|writeFile|appendFile|copyFile|\brename\b|unlink/;
 export function proofProtectedHit(root, rels) {
   const locked = new Set([DIR + '/guard.mjs', proofLockFile, ...proofLockedPaths(root)]);
@@ -183,7 +183,7 @@ export function proofProtectedHit(root, rels) {
 export function proofProtectedCommand(root, cmd) {
   if (/\bproof\s+approve\b/.test(cmd)) return 'proof approve';
   const locked = [DIR + '/guard.mjs', proofLockFile, ...proofLockedPaths(root)];
-  // Chỉ so đường dẫn đầy đủ để không chặn nhầm tệp trùng tên; lách bằng cách khác vẫn bị băm ở Stop/CI bắt.
+  // Compare full paths only, so same-named files are not blocked; other workarounds are still caught by the hashes at Stop/CI.
   const hit = locked.find((rel) => cmd.includes(rel));
   return hit && proofShellWrite.test(cmd) ? hit : '';
 }
@@ -191,8 +191,8 @@ export function proofProtectedCommand(root, cmd) {
 export function proofReport(root, { base = '', touched = [], ci = false, all = false, seed = crypto.randomInt(1, 1_000_000) } = {}) {
   const jobs = [];
   const suggestions = [];
-  // integrity: bộ chấm không đáng tin (khóa lệch, CI dùng tệp chưa commit) → Stop chặn, CI đỏ.
-  // review: bộ chấm đổi so với mốc Git khi chưa khóa → chỉ nhắc người duyệt.
+  // integrity: the grader cannot be trusted (lock mismatch, CI using uncommitted files) → Stop blocks, CI fails.
+  // review: the grader changed against the Git baseline while unlocked → only a note for the reviewer.
   const unmeasured = (reason, extra = {}) => ({ status: 'unmeasured', jobs: [{ status: 'unmeasured', reason }], suggestions, ...extra });
   let rules = [], previousRules = [], lock = null;
   const ref = base || (git(root, ['rev-parse', '--verify', 'HEAD']) ? 'HEAD' : emptyTree);

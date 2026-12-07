@@ -1,0 +1,29 @@
+name: False alarm / Báo nhầm
+description: The guard blocked or flagged something that was fine. / Guard chặn hoặc nhắc nhầm.
+labels: [false-alarm]
+body:
+  - type: textarea
+    id: message
+    attributes:
+      label: Guard message / Thông báo của guard
+      description: Paste the exact message. Remove any real keys first. / Dán nguyên văn, xóa khóa thật nếu có.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is wrong / Vì sao là nhầm
+      description: The command or code it flagged, and why it is safe. / Lệnh hoặc đoạn code bị báo, và vì sao an toàn.
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Agent, OS, Node, framework / Công cụ AI, hệ điều hành, Node, framework
+      placeholder: Claude Code, macOS, Node 22, Next.js 15 + Supabase
+  - type: input
+    id: version
+    attributes:
+      label: Guard version / Phiên bản guard
+      description: First line of `node .123456/guard.mjs help`

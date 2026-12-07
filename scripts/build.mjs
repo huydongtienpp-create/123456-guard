@@ -1,6 +1,6 @@
-// Ghép src/*.mjs thành một tệp duy nhất dist/guard.mjs (tệp này được chép vào dự án của người dùng).
-// node scripts/build.mjs          → ghi dist/guard.mjs
-// node scripts/build.mjs --check  → báo lỗi nếu dist/guard.mjs khác mã nguồn
+// Concatenate src/*.mjs into the single file dist/guard.mjs (the file copied into users' projects).
+// node scripts/build.mjs          → write dist/guard.mjs
+// node scripts/build.mjs --check  → fail if dist/guard.mjs is out of date
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,0 +1,23 @@
+name: Feedback after a week / Góp ý sau một tuần dùng
+description: Tell us how the guard felt in real work. / Kể trải nghiệm thật khi dùng guard.
+labels: [feedback]
+body:
+  - type: dropdown
+    id: keep
+    attributes:
+      label: Will you keep it on? / Có giữ guard bật không?
+      options: ["Yes / Có", "Maybe / Còn phân vân", "No / Không"]
+    validations:
+      required: true
+  - type: textarea
+    id: helped
+    attributes:
+      label: When did it help? / Lần nào guard giúp được?
+  - type: textarea
+    id: annoyed
+    attributes:
+      label: When was it annoying or wrong? / Lần nào guard phiền hoặc sai?
+  - type: input
+    id: stack
+    attributes:
+      label: Agent, framework / Công cụ AI, framework

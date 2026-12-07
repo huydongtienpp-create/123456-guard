@@ -1,4 +1,4 @@
-// Đối chiếu mã commit do quy trình triển khai công bố trên chính website.
+// Compare the commit the deployment publishes on the live website with the expected one.
 const BUILD_RECEIPT = '/.well-known/123456-build.json';
 const RECEIPT_LIMIT = 4096;
 const fullCommit = (value) => typeof value === 'string' && [40, 64].includes(value.length) && !/[^a-f0-9]/i.test(value);

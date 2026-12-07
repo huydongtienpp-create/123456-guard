@@ -1,0 +1,19 @@
+name: Missed problem / Bỏ sót
+description: The agent did something harmful and the guard did not stop it. / AI làm hỏng mà guard không chặn.
+labels: [missed]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / Chuyện gì xảy ra
+      description: The command or edit, and what it broke. / Lệnh hoặc bản sửa, và nó làm hỏng gì.
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Agent, OS, Node, framework / Công cụ AI, hệ điều hành, Node, framework
+  - type: input
+    id: version
+    attributes:
+      label: Guard version / Phiên bản guard

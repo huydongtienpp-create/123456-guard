@@ -1,5 +1,5 @@
-// Chạy toàn bộ test trên mọi hệ điều hành (kể cả Windows, nơi không đặt được biến môi trường kiểu GUARD_LANG=vi trong script npm).
-// Các test cũ kiểm câu chữ tiếng Việt nên chạy với GUARD_LANG=vi; test/guard-english.mjs tự bật tiếng Anh.
+// Run every test on every OS (including Windows, where npm scripts cannot set GUARD_LANG=vi inline).
+// Most tests assert the Vietnamese wording, so they run with GUARD_LANG=vi; test/guard-english.mjs switches to English itself.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

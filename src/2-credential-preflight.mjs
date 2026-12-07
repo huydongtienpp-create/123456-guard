@@ -1,4 +1,4 @@
-// Kiểm tại máy, kể cả tệp cấu hình không được Git theo dõi.
+// Local credential scan, including config files Git does not track.
 const credentialTextFile = /(?:^\.env(?:\.|$)|^\.npmrc$|^credentials$|^id_(?:rsa|ed25519|ecdsa)$|^Dockerfile$|\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|php|java|kt|swift|ya?ml|json|toml|ini|conf|sh|ps1|pem|key|txt|tf|tfvars)$)/i;
 const credentialExcludedDirs = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', 'target', '.cache', '__pycache__']);
 const credentialAdditionalFormats = [
@@ -7,7 +7,7 @@ const credentialAdditionalFormats = [
 ];
 function credentialKind(text) {
   for (const [pattern, kind] of SECRET_PATTERNS) {
-    // AKIA là mã định danh công khai. Chỉ ghi nhận AWS khi có phần bí mật.
+    // AKIA… is a public key ID. Only report AWS when the secret part is present.
     if (!/AKIA/.test(pattern.source) && pattern.test(text)) return kind;
   }
   for (const [pattern, kind] of credentialAdditionalFormats) if (pattern.test(text)) return kind;
@@ -82,7 +82,7 @@ export function scanWorkspaceCredentials(root) {
   for (const f of result.findings) delete f.rel;
   return result;
 }
-// Phân tầng: khóa đã/sắp vào Git (coi như lộ) khác khóa chỉ nằm trong tệp Git bỏ qua trên máy (.env dev).
+// Tiers: keys that are (or are about to be) in Git count as leaked; keys only in git-ignored local files (.env for dev) do not.
 function credentialScopes(root, findings) {
   if (!findings.length) return;
   const inRepo = git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() === 'true';

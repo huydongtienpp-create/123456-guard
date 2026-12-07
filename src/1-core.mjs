@@ -1,39 +1,39 @@
 #!/usr/bin/env node
-// 123456 Giám sát: chạy cùng AI lập trình (Claude Code, Codex, Cursor, Gemini CLI, Devin/Windsurf) ngay trong lúc AI làm dự án.
-// Chạy hoàn toàn trên máy: không gọi AI, không gửi mã đi đâu (chỉ hỏi registry npm khi AI cài gói). Node 18+, không cần thư viện.
-//   node .123456/guard.mjs install        cài hook cho các công cụ AI tìm thấy (+ git pre-commit)
-//   node .123456/guard.mjs uninstall      gỡ hook
-//   node .123456/guard.mjs check          khám sức khỏe dự án (điểm A–F + kế hoạch dọn)   --json --network
-//   node .123456/guard.mjs prelaunch      kiểm trước khi ra mắt                           --json
-//   node .123456/guard.mjs context        viết khối ngữ cảnh ngắn vào AGENTS.md
-//   node .123456/guard.mjs report         tóm tắt những gì đã chặn/nhắc, token                --json --days=7
-//   node .123456/guard.mjs github         thêm workflow GitHub (cho Lovable, Bolt… đẩy code lên GitHub)
-//   node .123456/guard.mjs ci | pre-commit | hook <công cụ> <sự kiện>   (do hook/CI gọi)
-// Tên lệnh tiếng Việt cũ (cai, go, kiem, truoc-ra-mat, ngu-canh, bao-cao) vẫn chạy.
-// Bỏ qua một dòng bị báo nhầm: thêm chú thích "123456-bo-qua" trên dòng đó.
+// 123456 guard: supervises AI coding agents (Claude Code, Codex, Cursor, Gemini CLI, Devin/Windsurf) while they work on a project.
+// Runs entirely locally: no AI calls, no code leaves the machine (only the npm registry is asked when the agent installs a package). Node 18+, no dependencies.
+//   node .123456/guard.mjs install        install hooks for the agents it finds (+ git pre-commit)
+//   node .123456/guard.mjs uninstall      remove the hooks
+//   node .123456/guard.mjs check          project health check (A–F grade + cleanup plan)  --json --network
+//   node .123456/guard.mjs prelaunch      pre-launch checklist                           --json
+//   node .123456/guard.mjs context        write a short context block into AGENTS.md
+//   node .123456/guard.mjs report         summary of what was blocked/flagged, tokens    --json --days=7
+//   node .123456/guard.mjs github         add a GitHub workflow (for Lovable, Bolt… that push to GitHub)
+//   node .123456/guard.mjs ci | pre-commit | hook <tool> <event>   (called by hooks/CI)
+// The old Vietnamese command names (cai, go, kiem, truoc-ra-mat, ngu-canh, bao-cao) still work.
+// To silence a false alarm on one line, add the comment "123456-bo-qua" ("123456 ignore") on that line.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 const DIR = '.123456';
 const SELF = fileURLToPath(import.meta.url);
 const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === SELF;
 
-// ---------- Tiện ích ----------
+// ---------- Utilities ----------
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const readText = (p, max = 2_000_000) => { try { const st = fs.statSync(p); if (!st.isFile() || st.size > max) return null; const b = fs.readFileSync(p); if (b.includes(0)) return null; return b.toString('utf8'); } catch { return null; } };
 const readJson = (p, d = null) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
-// JSON có chú thích và dấu phẩy thừa (tsconfig.json, jsconfig.json, .vscode/*): bỏ chú thích ngoài chuỗi rồi parse.
-// Mã sinh tự động, cấu hình, test, story, bộ UI chép sẵn (shadcn), icon: trùng lặp hay tắt kiểm tra ở đó là bình thường.
+// JSON with comments and trailing commas (tsconfig.json, jsconfig.json, .vscode/*): strip comments outside strings, then parse.
+// Generated code, configs, tests, stories, vendored UI kits (shadcn), icons: duplication or disabled checks are normal there.
 export const GENERATED = /\.gen\.|(^|\/)(__generated__|generated|gen)\/|(^|\/)(supabase\/)?types?\/(supabase|database)|database\.types\.|supabase\.ts$|routeTree\.gen|(^|\/)client\/(core|schemas|sdk|types)|\.min\.js$|\.d\.ts$/i;
 export const isConfigFile = (rel) => /(^|\/)\.[\w-]+rc(\.[cm]?[jt]s|\.json)?$|(^|\/)[\w.-]+\.config\.[cm]?[jt]s$/i.test(rel);
 export const noDupZone = (rel) => GENERATED.test(rel) || isConfigFile(rel) || /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e|cypress|fixtures?)\/|\.(stories|story)\.|(^|\/)components\/ui\/|(^|\/)icons?\/|Icons?\.[jt]sx$/i.test(rel);
 export function readJsonc(p, d = null) {
   let t; try { t = fs.readFileSync(p, 'utf8'); } catch { return d; }
-  try { return JSON.parse(t); } catch { /* thử dạng JSONC */ }
+  try { return JSON.parse(t); } catch { /* try JSONC */ }
   let out = '', i = 0, inStr = false;
   while (i < t.length) {
     const c = t[i], n = t[i + 1];
@@ -75,7 +75,7 @@ export const DEFAULT_CONFIG = {
   cho_phep_lenh: [],
   bo_qua: [],
 };
-// Tệp .123456/config.json dùng tên tiếng Anh; bên trong vẫn dùng tên cũ (tệp cấu hình cũ vẫn đọc được).
+// .123456/config.json uses English keys; internally the original Vietnamese keys are kept (old config files still load). See CONTRIBUTING.md for the glossary.
 export const CONFIG_EN = { enabled: 'bat', block_dangerous_commands: 'chan_lenh_nguy_hiem', block_wasteful_reads: 'chan_doc_thua', check_after_edit: 'soi_sau_sua',
   done_check: 'nghiem_thu', loop_guard: 'chong_lap', duplicates: 'trung_lap', npm_packages: 'goi_npm', deprecated_apis: 'api_loi_thoi', max_file_lines: 'tep_dai',
   allow_commands: 'cho_phep_lenh', ignore: 'bo_qua', ci_block: 'ci_chan' };
@@ -90,7 +90,7 @@ export function loadConfig(root) {
   return { ...DEFAULT_CONFIG, ...c, nghiem_thu: { ...DEFAULT_CONFIG.nghiem_thu, ...(c.nghiem_thu || {}) } };
 }
 
-// ---------- Trạng thái phiên + nhật ký ----------
+// ---------- Session state + event log ----------
 const statePath = (root) => path.join(root, DIR, 'state.json');
 export function loadState(root, sessionId = '') {
   const s = readJson(statePath(root), null);
@@ -98,18 +98,18 @@ export function loadState(root, sessionId = '') {
   if (!s || (sessionId && s.session && s.session !== sessionId) || Date.now() - (s.started || 0) > 12 * 3600_000) return fresh;
   return { ...fresh, ...s, session: s.session || sessionId };
 }
-export const saveState = (root, s) => { try { writeJson(statePath(root), s); } catch { /* không chặn AI vì lỗi ghi trạng thái */ } };
+export const saveState = (root, s) => { try { writeJson(statePath(root), s); } catch { /* never block the agent because state could not be written */ } };
 export function logEvent(root, ev) {
   try {
     const f = path.join(root, DIR, 'log.jsonl');
     fs.mkdirSync(path.dirname(f), { recursive: true });
     if (exists(f) && fs.statSync(f).size > 2_000_000) fs.renameSync(f, f + '.cu');
     fs.appendFileSync(f, JSON.stringify({ t: new Date().toISOString(), ...ev }) + '\n');
-  } catch { /* bỏ qua */ }
+  } catch { /* ignore */ }
 }
 const bump = (st, key, n = 1) => { st.counts[key] = (st.counts[key] || 0) + n; };
 
-// ---------- Git, ảnh chụp tệp, phần thêm mới ----------
+// ---------- Git, file snapshots, added lines ----------
 export function git(root, args, input) {
   const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   return r.status === 0 ? r.stdout : null;
@@ -123,9 +123,9 @@ export function baseline(root, rel) {
 }
 export function saveSnap(root, rel, content) {
   if (SECRET_FILE.test(rel) || credentialKind(content || '')) return;
-  try { const p = snapPath(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content ?? ''); } catch { /* bỏ qua */ }
+  try { const p = snapPath(root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content ?? ''); } catch { /* ignore */ }
 }
-// Dòng có trong bản mới mà không có trong bản cũ (tính theo số lần xuất hiện). Trả [{ no, text }] (no tính từ 1).
+// Lines present in the new version but not the old one (counting repeats). Returns [{ no, text }] (no is 1-based).
 export function addedLines(base, cur) {
   const left = new Map();
   for (const l of String(base).split('\n')) left.set(l, (left.get(l) || 0) + 1);
@@ -137,7 +137,7 @@ export function addedLines(base, cur) {
   return out;
 }
 
-// ---------- Quét tệp dự án ----------
+// ---------- Project file listing ----------
 export const IGNORE_DIRS = new Set(['node_modules', '.git', DIR, 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit', '.output', '.vercel', '.turbo', '.cache', 'coverage', '.expo', 'android', 'ios', 'vendor', '.venv', 'venv', '__pycache__', 'target', '.idea', '.vscode']);
 export const SRC_EXT = /\.(m?[jt]sx?|cjs|vue|svelte|astro|py|php|rb|go|sql|css|scss)$/i;
 export const CODE_EXT = /\.(m?[jt]sx?|cjs|vue|svelte|astro)$/i;
@@ -156,7 +156,7 @@ export function listFiles(root, { max = 5000, ext = SRC_EXT } = {}) {
   walk(root, 0);
   return out;
 }
-// Tệp đổi kể từ mốc thời gian (dùng khi công cụ không cho biết tệp nào vừa sửa).
+// Files changed since a timestamp (used when the tool does not say which file it edited).
 export function changedSince(root, since) {
   const g = git(root, ['status', '--porcelain', '-uall']);
   const cands = g !== null
@@ -165,7 +165,7 @@ export function changedSince(root, since) {
   return cands.filter((rel) => { try { return fs.statSync(path.join(root, rel)).mtimeMs >= since - 1000; } catch { return false; } }).slice(0, 30);
 }
 
-// ---------- Gói và phiên bản đang dùng ----------
+// ---------- Packages and installed versions ----------
 export function projectInfo(root) {
   const pkg = readJson(path.join(root, 'package.json'), {}) || {};
   const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
@@ -181,8 +181,8 @@ export function projectInfo(root) {
 const atLeast = (v, major) => !!v && v.major >= major;
 export { exists, readText, readJson, writeJson, sha, clip, bump, atLeast, DIR, SELF, IS_MAIN };
 
-// ---------- Ngôn ngữ thông báo (vi | en) ----------
-// Thứ tự: biến môi trường GUARD_LANG > "language" trong .123456/config.json > bản cài cũ chưa có "language" (tiếng Việt) > ngôn ngữ máy.
+// ---------- Message language (vi | en) ----------
+// Order: GUARD_LANG env var > "language" in .123456/config.json > Vietnamese for older installs without "language" > system locale.
 let LANG_CUR = '';
 const pickLang = (v) => (/^vi/i.test(String(v || '')) ? 'vi' : /^en/i.test(String(v || '')) ? 'en' : '');
 function localeLang() {

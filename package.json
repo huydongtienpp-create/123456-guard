@@ -1,7 +1,34 @@
 {
   "name": "123456-guard",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Make AI coding agents prove their work: blocks destructive commands, checks every edit, runs your tests before the agent may say done, and attacks price and data-access code. Claude Code, Codex, Cursor, Gemini CLI.",
+  "keywords": [
+    "ai-agent",
+    "ai-safety",
+    "claude-code",
+    "claude-code-plugin",
+    "codex",
+    "cursor",
+    "gemini-cli",
+    "guardrails",
+    "hooks",
+    "nextjs",
+    "pre-commit",
+    "security",
+    "supabase",
+    "testing",
+    "vibe-coding"
+  ],
+  "homepage": "https://github.com/huydongtienpp-create/123456-guard#readme",
+  "bugs": {
+    "url": "https://github.com/huydongtienpp-create/123456-guard/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huydongtienpp-create/123456-guard.git"
+  },
+  "license": "MIT",
+  "author": "Louis <huy.dongtienpp@gmail.com>",
   "type": "module",
   "bin": {
     "123456-guard": "dist/guard.mjs"
@@ -20,19 +47,5 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node scripts/test.mjs"
-  },
-  "keywords": [
-    "claude-code",
-    "codex",
-    "cursor",
-    "gemini-cli",
-    "ai-agent",
-    "hooks",
-    "vibe-coding",
-    "guardrails",
-    "security",
-    "testing"
-  ],
-  "license": "MIT",
-  "homepage": "https://123456.vn/giam-sat"
+  }
 }

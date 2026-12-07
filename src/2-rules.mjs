@@ -1,13 +1,13 @@
 
-// ======================= LUẬT =======================
-// Mức: chan = chặn/không cho qua; canh_bao = báo AI sửa ngay; nhac = nhắc nhẹ. Mỗi luật có nguồn trong chú thích.
+// ======================= RULES =======================
+// Severity: chan = block; canh_bao = warning the agent must fix now; nhac = gentle note. Each rule cites its source in a comment.
 
-// ---------- Lệnh nguy hiểm (trước khi AI chạy) ----------
+// ---------- Dangerous commands (before the agent runs them) ----------
 const SAFE_RM = /^(\.\/)?(node_modules|dist|build|out|\.next|\.nuxt|\.svelte-kit|\.output|\.turbo|\.cache|coverage|tmp|temp|\.parcel-cache|\.vite|storybook-static)(\/.*)?$/;
 const safeTarget = (x) => SAFE_RM.test(String(x).replace(/^['"]|['"]$/g, '').replace(/\\/g, '/').replace(/\/+$/, ''));
-// Xóa đệ quy theo mọi cách hay gặp: rm -r/-rf, rimraf, find -delete / -exec rm, PowerShell Remove-Item -Recurse,
-// cmd rd/rmdir /s, del /s, và đoạn mã một dòng (python -c shutil.rmtree, node -e fs.rmSync recursive, perl rmtree).
-// Trả về { how, targets } của lần xóa đầu tiên có đích không nằm trong danh sách an toàn (node_modules, dist, .next…).
+// Recursive deletes in their common forms: rm -r/-rf, rimraf, find -delete / -exec rm, PowerShell Remove-Item -Recurse,
+// cmd rd/rmdir /s, del /s, and one-liners (python -c shutil.rmtree, node -e fs.rmSync recursive, perl rmtree).
+// Returns { how, targets } for the first delete whose target is outside the safe list (node_modules, dist, .next…).
 function rmTargetsUnsafe(cmd) {
   const unsafe = (how, targets) => (!targets.length || targets.some((x) => !safeTarget(x)) ? { how, targets: targets.join(' ') || L('(không rõ)', '(unknown)') } : null);
   for (const seg of String(cmd).split(/&&|\|\||;|\||\n|\$\(|`/)) {
@@ -21,7 +21,7 @@ function rmTargetsUnsafe(cmd) {
     i = at(/^(\\?rm|.*\/rm)$/);
     if (i >= 0 && t[i - 1] !== 'git') {
       const flags = t.slice(i + 1).filter((x) => x.startsWith('-')).join(' ');
-      if (/(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(flags)) { const r = unsafe('rm -r', t.slice(i + 1).filter((x) => !x.startsWith('-'))); if (r) return r; }
+      if (/(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(flags)) { const r = unsafe(/(^|\s)-[a-zA-Z]*f|--force/.test(flags) ? 'rm -rf' : 'rm -r', t.slice(i + 1).filter((x) => !x.startsWith('-'))); if (r) return r; }
       continue;
     }
     if ((i = at(/^rimraf$/)) >= 0) { const r = unsafe('rimraf', t.slice(i + 1).filter((x) => !x.startsWith('-'))); if (r) return r; continue; }
@@ -32,14 +32,14 @@ function rmTargetsUnsafe(cmd) {
       const r = unsafe('rd /s', t.slice(i + 1).filter((x) => !x.startsWith('/'))); if (r) return r; continue;
     }
   }
-  // Đoạn mã một dòng xóa đệ quy: chỉ cho qua khi mọi chuỗi trong lệnh đều là thư mục an toàn.
+  // Inline recursive delete: allowed only when every string literal in the command is a safe folder.
   if (/(\bpython[\d.]*|\bnode|\bperl|\bruby|\bbun|\bdeno)\b[^\n]*\s-[ce]\s/.test(cmd) && /shutil\.rmtree|\brmtree\b|rmSync\s*\([^)]*recursive|fs\.rm\s*\([^)]*recursive|promises\.rm\s*\([^)]*recursive|FileUtils\.rm_r|\brmdirSync\s*\([^)]*recursive/.test(cmd)) {
     const lits = [...cmd.matchAll(/'([^'\n]*)'/g), ...cmd.matchAll(/"([^"\n]*)"/g)].map((m) => m[1]).filter((x) => /^[\w./~\\-]+$/.test(x) && !/^(shutil|fs|os|path|recursive|force|true)$/.test(x));
     return lits.length && lits.every(safeTarget) ? '' : { how: L('mã xóa đệ quy', 'inline recursive delete'), targets: lits.join(' ') || L('(không rõ)', '(unknown)') };
   }
   return '';
 }
-// Nguồn: sự cố Replit xóa database thật (07/2025); tài liệu Prisma/Supabase về lệnh reset xóa toàn bộ dữ liệu.
+// Sources: the Replit agent deleting a production database (07/2025); Prisma/Supabase docs on reset commands wiping all data.
 const DANGER_CMDS = [
   [/\bgit\s+push\b[^\n]*\s(--force(?!-with-lease)|-f)\b/, L('git push --force ghi đè lịch sử trên máy chủ git, có thể mất code của người khác.', 'git push --force overwrites history on the git server and can wipe out other people\'s work.')],
   [/\bgit\s+reset\s+--hard\b/, L('git reset --hard xóa mọi thay đổi chưa commit.', 'git reset --hard throws away every uncommitted change.')],
@@ -68,7 +68,7 @@ export function checkCommand(cmd, cfg) {
 }
 export const blockCommandText = (f) => L(`123456 chặn lệnh này: ${f.map((x) => x.msg).join(' ')} Không tự chạy lại. Nói rõ cho người dùng lệnh gì và vì sao; nếu họ đồng ý, họ tự chạy trong terminal (nên sao lưu trước).`, `123456 blocked this command: ${f.map((x) => x.msg).join(' ')} Do not retry it. Tell the user which command and why; if they agree, they run it themselves in a terminal (after a backup).`);
 
-// ---------- Đọc tệp thừa hoặc bí mật ----------
+// ---------- Wasteful or secret file reads ----------
 const SECRET_FILE = /(^|\/)(\.env(\.(?!example$|sample$|template$|defaults$)[\w.-]+)?|[^/]+\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)|credentials\.json|service-account[^/]*\.json|\.npmrc|\.netrc)$/i;
 const JUNK_PATH = /(^|\/)(dist|build|out|\.next|\.nuxt|\.svelte-kit|\.output|coverage|\.turbo|\.git)\/|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|composer\.lock|poetry\.lock|Cargo\.lock)$|\.(log|map)$|\.min\.(js|css)$/i;
 export function checkRead(rel, size, cfg) {
@@ -78,7 +78,7 @@ export function checkRead(rel, size, cfg) {
   if (size > 1_000_000) return { id: 'doc-tep-lon', sev: 'chan', msg: L(`123456 chặn đọc ${rel} (${Math.round(size / 1024)} KB): tệp quá lớn. Tìm kiếm theo từ khóa hoặc đọc theo đoạn.`, `123456 blocked reading ${rel} (${Math.round(size / 1024)} KB): file too large. Search for a keyword or read it in parts.`) };
   return null;
 }
-// Lệnh shell đọc tệp bí mật (Codex, Gemini… đọc tệp qua shell).
+// Shell commands that read secret files (Codex, Gemini… read files through the shell).
 export function shellReadsSecret(cmd) {
   const m = cmd.match(/\b(cat|less|more|head|tail|type|bat|nl|Get-Content)\s+([^|;&]+)/i);
   if (!m) return null;
@@ -86,7 +86,7 @@ export function shellReadsSecret(cmd) {
   return SECRET_FILE.test(file.replace(/^['"]|['"]$/g, '')) ? file : null;
 }
 
-// ---------- Soi phần vừa sửa ----------
+// ---------- Review the lines just edited ----------
 const isTest = (rel) => /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e|cypress)\//i.test(rel);
 const isSql = (rel) => /\.sql$/i.test(rel);
 const isClientFile = (rel, cur) => /^\s*['"]use client['"]/m.test(cur)
@@ -98,11 +98,11 @@ const isEnvFile = (rel) => /(^|\/)\.env/.test(rel);
 function jwtRole(token) {
   try {
     const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
-    // Khóa mặc định của Supabase chạy trên máy (supabase start) là công khai, không phải khóa thật.
+    // The default keys of a local Supabase (supabase start) are public demo keys, not real secrets.
     return p.iss === 'supabase-demo' ? 'demo' : p.role || '';
   } catch { return ''; }
 }
-// Mẫu khóa: định dạng công khai của nhà cung cấp (OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, khóa riêng PEM).
+// Key patterns: the providers' published formats (OpenAI, Anthropic, Stripe, AWS, GitHub, Slack, PEM private keys).
 const SECRET_PATTERNS = [
   [/\bsk-(proj-|ant-)?[A-Za-z0-9_-]{24,}/, L('khóa API (OpenAI/Anthropic)', 'an API key (OpenAI/Anthropic)')],
   [/\b(sk|rk)_live_[0-9a-zA-Z]{16,}/, L('khóa bí mật Stripe', 'a Stripe secret key')],
@@ -148,7 +148,7 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   const lines = added.filter((l) => !/123456-bo-qua/.test(l.text));
   const client = isClientFile(rel, cur);
 
-  // 1) Khóa bí mật trong mã (không tính tệp .env, tệp mẫu).
+  // 1) Secrets in code (.env and sample files excluded).
   if (!isEnvFile(rel) && !/\.(example|sample|md)$/i.test(rel)) {
     for (const l of lines) {
       for (const [re, what] of SECRET_PATTERNS) if (re.test(l.text)) { add('lo-khoa', 'chan', l.no, L(`Dòng ${l.no} có ${what} viết thẳng trong mã. Chuyển vào biến môi trường (.env, đã có trong .gitignore) và đổi khóa này nếu đã commit.`, `Line ${l.no} has ${what} hard-coded. Move it to an environment variable (.env, git-ignored) and rotate the key if it was ever committed.`)); break; }
@@ -157,22 +157,22 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
       }
     }
   }
-  // 2) Khóa bí mật ở phía trình duyệt. Nguồn: tài liệu Next.js/Vite (biến NEXT_PUBLIC_/VITE_ được nhúng vào mã trình duyệt), Supabase (service_role bỏ qua RLS).
+  // 2) Secrets on the browser side. Sources: Next.js/Vite docs (NEXT_PUBLIC_/VITE_ variables are bundled into browser code), Supabase (service_role bypasses RLS).
   for (const l of lines) {
     if (/\b(NEXT_PUBLIC|VITE|EXPO_PUBLIC|REACT_APP|PUBLIC)_[A-Z0-9_]*(SECRET|SERVICE_ROLE|PRIVATE|OPENAI|ANTHROPIC|GEMINI|STRIPE_SECRET|_SK)\b/.test(l.text))
       add('bien-cong-khai-bi-mat', 'chan', l.no, L(`Dòng ${l.no}: biến tiền tố NEXT_PUBLIC_/VITE_… bị nhúng vào mã trình duyệt, không được chứa khóa bí mật. Bỏ tiền tố, chỉ đọc ở máy chủ.`, `Line ${l.no}: NEXT_PUBLIC_/VITE_… variables are bundled into browser code and must not hold secrets. Drop the prefix and read it on the server only.`));
     if (client && /service_role|SERVICE_ROLE/.test(l.text)) add('service-role-client', 'chan', l.no, L(`Dòng ${l.no}: dùng service_role trong mã chạy ở trình duyệt, ai cũng đọc/xóa được toàn bộ dữ liệu. Chuyển truy vấn sang máy chủ hoặc dùng anon key + RLS.`, `Line ${l.no}: service_role in browser code lets anyone read or delete all data. Move the query to the server or use the anon key + RLS.`));
     if (/dangerouslyAllowBrowser\s*:\s*true/.test(l.text)) add('ai-key-trinh-duyet', 'chan', l.no, L(`Dòng ${l.no}: gọi API AI thẳng từ trình duyệt làm lộ khóa. Gọi qua route phía máy chủ.`, `Line ${l.no}: calling the AI API from the browser leaks the key. Call it through a server route.`));
   }
-  // 3) RLS / policy mở. Nguồn: tài liệu Supabase RLS; CVE-2025-48757 (170 app Lovable lộ dữ liệu vì thiếu RLS).
+  // 3) RLS / open policies. Sources: Supabase RLS docs; CVE-2025-48757 (170 Lovable apps exposed data through missing RLS).
   if (isSql(rel)) {
-    // Câu lệnh chứa dòng: từ "create policy" gần nhất phía trên tới dấu chấm phẩy.
+    // The statement containing a line: from the nearest "create policy" above it to the semicolon.
     const curLines = cur.split('\n');
     const stmtAt = (no) => { let a = no - 1; while (a > 0 && a > no - 12 && !/create\s+policy/i.test(curLines[a])) a--; let b = no - 1; while (b < curLines.length - 1 && b < no + 12 && !/;/.test(curLines[b])) b++; return curLines.slice(Math.max(0, a), b + 1).join(' '); };
     const supabase = Object.keys(info?.deps || {}).some((d) => /^@supabase\//.test(d) || d === 'supabase') || /(^|\/)supabase\//i.test(rel) || exists(path.join(root || '.', 'supabase'));
     for (const l of lines) {
       if (/disable\s+row\s+level\s+security/i.test(l.text)) add('tat-rls', 'chan', l.no, L(`Dòng ${l.no} tắt RLS: bảng sẽ mở cho mọi người có anon key. Giữ RLS, thêm policy đúng thao tác theo auth.uid().`, `Line ${l.no} disables RLS: the table opens up to anyone with the anon key. Keep RLS on and add per-operation policies on auth.uid().`));
-      // Policy chỉ cho ĐỌC công khai (for select using (true)) là cách làm đúng cho dữ liệu công khai như bảng giá, sản phẩm.
+      // A public READ-only policy (for select using (true)) is correct for public data such as prices or products.
       if (/\b(using|with\s+check)\s*\(\s*true\s*\)/i.test(l.text) && !/\bfor\s+select\b/i.test(stmtAt(l.no))) add('policy-mo', 'canh_bao', l.no, L(`Dòng ${l.no}: policy (true) cho mọi người đọc/ghi. Giới hạn theo auth.uid() trừ khi dữ liệu thật sự công khai.`, `Line ${l.no}: a (true) policy lets everyone read/write. Restrict it by auth.uid() unless the data is truly public.`));
       if (/grant\s+all\s+on\b[^;]*\bto\s+(anon|public)\b/i.test(l.text)) add('grant-anon', 'canh_bao', l.no, L(`Dòng ${l.no}: cấp mọi quyền cho anon/public.`, `Line ${l.no}: grants every privilege to anon/public.`));
     }
@@ -180,12 +180,12 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
     if (supabase) for (const t of created) if (!new RegExp(`alter\\s+table\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${t}"?\\s+enable\\s+row\\s+level\\s+security`, 'i').test(cur) && lines.some((l) => new RegExp(`create\\s+table[^\\n]*\\b${t}\\b`, 'i').test(l.text)))
       add('bang-chua-rls', 'canh_bao', 0, L(`Bảng ${t} mới tạo chưa bật RLS. Thêm: alter table ${t} enable row level security; và policy theo auth.uid().`, `New table ${t} has no RLS. Add: alter table ${t} enable row level security; plus policies on auth.uid().`));
   }
-  // 4) Gỡ lớp bảo vệ có sẵn (kiểm chữ ký, kiểm đăng nhập, RLS).
+  // 4) Removing existing protection (signature checks, auth checks, RLS).
   if (base) for (const [re, what] of PROTECT_TOKENS) {
     const before = countRe(re, base), after = countRe(re, cur);
     if (before > 0 && after < before) add('go-bao-ve', 'canh_bao', 0, L(`Bản sửa bỏ bớt ${what} trong ${rel} (${before} → ${after}). Nếu không cố ý, giữ lại; sửa nguyên nhân thay vì gỡ lớp bảo vệ.`, `This edit removes ${what} in ${rel} (${before} → ${after}). Unless intended, keep them; fix the cause instead of removing the protection.`));
   }
-  // 5) Mẫu không an toàn hay gặp. Nguồn: OWASP (SQL injection, XSS), Veracode 2025.
+  // 5) Common unsafe patterns. Sources: OWASP (SQL injection, XSS), Veracode 2025.
   for (const l of lines) {
     const t = l.text;
     if (/\b(query|execute|queryRawUnsafe|executeRawUnsafe|exec)\s*\(\s*`[^`]*\b(SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(t) || /\b(query|execute)\s*\(\s*['"][^'"]*\b(SELECT|INSERT|UPDATE|DELETE)\b[^'"]*['"]\s*\+/i.test(t))
@@ -198,12 +198,12 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
   if (/credentials\s*:\s*true/.test(cur) && /origin\s*:\s*(['"]\*['"]|true)/.test(cur) && lines.some((l) => /credentials|origin/.test(l.text)))
     add('cors-mo', 'canh_bao', 0, L(`${rel}: CORS cho mọi origin kèm cookie. Liệt kê đúng domain được phép.`, `${rel}: CORS allows any origin with cookies. List the allowed domains explicitly.`));
 
-  // 6) Sửa ẩu: test, @ts-ignore, any, catch rỗng, đổi chữ ký hàm đang được dùng.
+  // 6) Sloppy fixes: tests, @ts-ignore, any, empty catch, changing the signature of a function in use.
   if (isTest(rel)) {
     if (lines.some((l) => /\b(it|test|describe)\.(skip|only)\s*\(|\bx(it|describe)\s*\(/.test(l.text))) add('skip-test', 'canh_bao', 0, L(`${rel}: thêm .skip/.only làm bỏ qua test. Sửa mã cho test qua thay vì bỏ test.`, `${rel}: .skip/.only added, tests get skipped. Fix the code so the tests pass instead.`));
     const bA = countRe(/\b(expect|assert)\s*[.(]/g, base), cA = countRe(/\b(expect|assert)\s*[.(]/g, cur);
     if (base && bA - cA >= 2) add('bot-assert', 'canh_bao', 0, L(`${rel}: bớt ${bA - cA} kiểm tra (expect/assert). Nếu test đúng yêu cầu, sửa mã chứ không sửa test.`, `${rel}: ${bA - cA} assertions (expect/assert) removed. If the test matches the requirement, fix the code, not the test.`));
-    // Đổi giá trị mong đợi (cùng số kiểm tra nhưng nội dung khác): kiểu "sửa test cho xanh" hay gặp nhất.
+    // Changed expected values (same number of assertions, different content): the most common "make the test green" trick.
     else if (base) {
       const asserts = (src) => String(src).split('\n').map((x) => x.trim()).filter((x) => /\b(expect|assert)\s*[.(]/.test(x));
       const now = new Set(asserts(cur));
@@ -225,10 +225,10 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
       }
     }
   }
-  // 7) Tệp phình to.
+  // 7) Files growing too long.
   const n = cur.split('\n').length;
   if (cfg.tep_dai && n > cfg.tep_dai && CODE_EXT.test(rel) && !GENERATED.test(rel) && !isTest(rel) && lines.length > 0) add('tep-dai', 'nhac', 0, L(`${rel} dài ${n} dòng. Khi xong việc, tách theo chức năng để AI đọc ít hơn, sửa ít lỗi hơn.`, `${rel} is ${n} lines long. When done, split it by feature so the AI reads less and breaks less.`));
-  // 8) Tệp mới trùng tên tệp có sẵn (Button2.tsx, button-copy.tsx…).
+  // 8) New files that copy an existing name (Button2.tsx, button-copy.tsx…).
   if (!base && CODE_EXT.test(rel)) {
     const m = path.basename(rel).match(/^(.+?)([-_ ]?(copy|new|moi|v?\d+|old|backup|2))\.[^.]+$/i);
     if (m) {
@@ -237,12 +237,12 @@ export function checkEdit({ root, rel, cur, base, added, cfg, info }) {
       if (twin) add('tep-ban-sao', 'canh_bao', 0, L(`${rel} trông như bản sao của ${twin}. Sửa tệp có sẵn thay vì tạo bản mới.`, `${rel} looks like a copy of ${twin}. Edit the existing file instead of creating a new one.`));
     }
   }
-  // 9) API lỗi thời theo phiên bản đang cài.
+  // 9) Deprecated APIs for the installed versions.
   if (cfg.api_loi_thoi) f.push(...checkDeprecated(rel, cur, lines, info).map((x) => ({ ...x, file: rel })));
   return f;
 }
 
-// ---------- API lỗi thời (theo hướng dẫn nâng cấp chính thức của từng thư viện) ----------
+// ---------- Deprecated APIs (from each library's official upgrade guide) ----------
 const inAppDir = (rel) => /(^|\/)(src\/)?app\//.test(rel);
 const ROUTE_FILE = /(^|\/)(page|layout|route|default|template)\.[jt]sx?$/;
 export function checkDeprecated(rel, cur, lines, info) {
@@ -253,51 +253,51 @@ export function checkDeprecated(rel, cur, lines, info) {
   const add = (id, l, msg) => out.push({ id, sev: 'canh_bao', line: l?.no || 0, msg: `${l ? L(`Dòng ${l.no}: `, `Line ${l.no}: `) : ''}${msg}` });
   const next = v('next');
   if (atLeast(next, 13) && inAppDir(rel)) {
-    // Nguồn: Next.js docs "Migrating from Pages to App Router".
+    // Source: Next.js docs "Migrating from Pages to App Router".
     let l;
     if ((l = hit(/from\s+['"]next\/router['"]/))) add('next-router', l, L('App Router dùng next/navigation (useRouter, usePathname, useSearchParams), không dùng next/router.', 'App Router uses next/navigation (useRouter, usePathname, useSearchParams), not next/router.'));
     if ((l = hit(/from\s+['"]next\/head['"]/))) add('next-head', l, L('App Router dùng export metadata / generateMetadata thay cho next/head.', 'App Router uses export metadata / generateMetadata instead of next/head.'));
     if ((l = hit(/export\s+(async\s+)?function\s+(getServerSideProps|getStaticProps|getStaticPaths)\b/))) add('next-gssp', l, L('App Router không chạy getServerSideProps/getStaticProps: lấy dữ liệu trực tiếp trong Server Component.', 'App Router never runs getServerSideProps/getStaticProps: fetch data directly in a Server Component.'));
   }
   if (atLeast(next, 15)) {
-    // Nguồn: Next.js 15 release notes, "Async Request APIs".
+    // Source: Next.js 15 release notes, "Async Request APIs".
     let l;
     if (ROUTE_FILE.test(rel) && (l = hit(/\b(params|searchParams)\s*:\s*\{\s*[\w$]+\s*[?:]/))) add('next15-params', l, L(`Next ${next.raw}: params/searchParams là Promise. Khai kiểu Promise<{...}> và dùng await.`, `Next ${next.raw}: params/searchParams are Promises. Type them as Promise<{...}> and await them.`));
     if ((l = hit(/(?<!await\s)(?<!await\s\()\b(cookies|headers|draftMode)\(\)\.(get|set|has|getAll|delete)\b/))) add('next15-cookies', l, L(`Next ${next.raw}: cookies()/headers() là hàm async, dùng (await cookies()).get(...).`, `Next ${next.raw}: cookies()/headers() are async, use (await cookies()).get(...).`));
   }
   if (atLeast(v('tailwindcss'), 4) && /\.(css|scss)$/.test(rel)) {
-    // Nguồn: Tailwind CSS v4 upgrade guide.
+    // Source: Tailwind CSS v4 upgrade guide.
     const l = hit(/@tailwind\s+(base|components|utilities)/);
     if (l) add('tailwind4', l, L('Tailwind v4: thay các dòng @tailwind bằng @import "tailwindcss";', 'Tailwind v4: replace the @tailwind lines with @import "tailwindcss";'));
   }
   {
-    // Nguồn: Supabase docs — auth-helpers đã ngừng, chuyển sang @supabase/ssr.
+    // Source: Supabase docs — auth-helpers is deprecated in favor of @supabase/ssr.
     const l = hit(/from\s+['"]@supabase\/auth-helpers-(nextjs|react|sveltekit|remix)['"]/);
     if (l) add('supabase-auth-helpers', l, L('Gói @supabase/auth-helpers đã ngừng phát triển; dùng @supabase/ssr (createServerClient / createBrowserClient).', '@supabase/auth-helpers is deprecated; use @supabase/ssr (createServerClient / createBrowserClient).'));
   }
   if (atLeast(v('@supabase/supabase-js'), 2)) {
-    // Nguồn: Supabase JS v2 migration guide.
+    // Source: Supabase JS v2 migration guide.
     const l = hit(/\.auth\.(session|user)\(\)|\.auth\.signIn\(/);
     if (l) add('supabase-v2', l, L('supabase-js v2: dùng auth.getSession()/auth.getUser(), signInWithPassword/signInWithOAuth.', 'supabase-js v2: use auth.getSession()/auth.getUser(), signInWithPassword/signInWithOAuth.'));
   }
   if (atLeast(v('react-dom') || v('react'), 19)) {
-    // Nguồn: React 19 upgrade guide (ReactDOM.render, hydrate đã bị gỡ).
+    // Source: React 19 upgrade guide (ReactDOM.render and hydrate were removed).
     const l = hit(/\bReactDOM\.(render|hydrate)\s*\(|\bimport\s*\{[^}]*\b(render|hydrate)\b[^}]*\}\s*from\s*['"]react-dom['"]/);
     if (l) add('react19-render', l, L('React 19 đã gỡ ReactDOM.render/hydrate: dùng createRoot/hydrateRoot từ react-dom/client.', 'React 19 removed ReactDOM.render/hydrate: use createRoot/hydrateRoot from react-dom/client.'));
   }
   if (atLeast(v('openai'), 4)) {
-    // Nguồn: openai-node v4 migration guide.
+    // Source: openai-node v4 migration guide.
     const l = hit(/new\s+(Configuration|OpenAIApi)\s*\(|\.createCompletion\s*\(|\.createChatCompletion\s*\(/);
     if (l) add('openai4', l, L('openai v4+: dùng const client = new OpenAI() và client.chat.completions.create(...).', 'openai v4+: use const client = new OpenAI() and client.chat.completions.create(...).'));
   }
   if (atLeast(v('express'), 5)) {
-    // Nguồn: Express 5 migration guide.
+    // Source: Express 5 migration guide.
     let l;
     if ((l = hit(/\bapp\.del\s*\(|\breq\.param\s*\(/))) add('express5', l, L('Express 5 đã gỡ app.del()/req.param(): dùng app.delete() và req.params/req.query/req.body.', 'Express 5 removed app.del()/req.param(): use app.delete() and req.params/req.query/req.body.'));
     if ((l = hit(/\.(get|use|all|post|put|delete)\s*\(\s*['"]\*['"]/))) add('express5-wildcard', l, L("Express 5: ký tự '*' trong đường dẫn phải có tên, ví dụ '/*splat'.", "Express 5: a '*' in a route path needs a name, e.g. '/*splat'."));
   }
   if (atLeast(v('mongoose'), 7)) {
-    // Nguồn: Mongoose 7 migration guide (bỏ callback).
+    // Source: Mongoose 7 migration guide (callbacks dropped).
     const l = hit(/\.(find|findOne|findById|save|updateOne|deleteOne|create|exec)\([^)]*function\s*\(\s*err/);
     if (l) add('mongoose7', l, L('Mongoose 7+ bỏ callback: dùng await.', 'Mongoose 7+ dropped callbacks: use await.'));
   }
